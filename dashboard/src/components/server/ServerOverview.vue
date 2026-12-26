@@ -157,7 +157,10 @@
 									<TabButtons
 										v-if="d.storageSwitch"
 										class="ml-auto"
-										:buttons="[{ label: 'Disk' }, { label: 'Docker' }]"
+										:buttons="[
+											{ label: 'Disk' },
+											{ label: d.rootDiskLabel || 'Docker', value: 'Docker' },
+										]"
 										v-model="storageView"
 									/>
 									<div v-if="d.actions" class="flex items-center space-x-2">
@@ -486,6 +489,11 @@ export default {
 				]
 			}
 
+			// "Generic" servers on E2E Networks: only an attached volume can be resized from here
+			const isE2E = doc.provider === 'Generic'
+			const volumeSize = Math.round(currentUsage.volume_size || 0)
+			const totalDisk = volumeSize || diskSize || currentPlan?.disk
+
 			return [
 				{
 					label:
@@ -558,20 +566,16 @@ export default {
 									? 'Low Storage'
 									: '',
 								progress_value: currentPlan
-									? (currentUsage.disk /
-											(diskSize ? diskSize : currentPlan.disk)) *
-										100
+									? (currentUsage.disk / totalDisk) * 100
 									: 0,
 								value: currentPlan
-									? `${currentUsage.disk || 0} GB of ${
-											diskSize ? diskSize : currentPlan.disk
-										} GB`
+									? `${currentUsage.disk || 0} GB of ${totalDisk} GB`
 									: `${currentUsage.disk || 0} GB`,
 								help:
 									diskSize - (currentPlan?.disk || 0) > 0
 										? `Add-on storage: ${diskSize - (currentPlan?.disk || 0)} GB`
 										: '',
-								note: doc.auto_increase_storage
+								note: doc.auto_increase_storage && !isE2E
 									? 'Auto Increase Storage is on'
 									: '',
 								actions: [
@@ -579,11 +583,24 @@ export default {
 										label: 'Increase Storage',
 										icon: 'plus',
 										variant: 'ghost',
-										condition: () => doc.provider != 'Hetzner',
+										condition: () =>
+											isE2E
+												? serverType === 'Server' &&
+													!!doc.e2e_resize &&
+													!!volumeSize
+												: doc.provider != 'Hetzner',
 										onClick: () => {
 											confirmDialog({
 												title: 'Increase Storage',
-												message: `Enter the disk size you want to increase to the server <b>${
+												message: isE2E
+													? `Choose how many GB to add to the volume of <b>${
+															doc.title || doc.name
+														}</b>.
+									<div class="rounded mt-4 p-2 text-sm text-ink-gray-7 bg-surface-gray-2 border">
+									E2E charges <strong>&#8377;10 per GB per month</strong>.
+									A volume <strong>cannot be made smaller</strong> again.
+									</div>`
+													: `Enter the disk size you want to increase to the server <b>${
 													doc.title || doc.name
 												}</b>
 									<div class="rounded mt-4 p-2 text-sm text-ink-gray-7 bg-surface-gray-2 border">
@@ -652,7 +669,7 @@ export default {
 										label: 'Configure Auto Increase Storage',
 										icon: 'tool',
 										variant: 'ghost',
-										condition: () => doc.provider != 'Hetzner',
+										condition: () => doc.provider != 'Hetzner' && !isE2E,
 										onClick: () => {
 											confirmDialog({
 												title: 'Configure Auto Increase Storage',
@@ -769,21 +786,24 @@ export default {
 										}
 										return true
 									}),
-								...this.dockerStorage(serverType, currentUsage),
+								...this.dockerStorage(serverType, currentUsage, isE2E),
 							},
 						]),
 			]
 		},
-		dockerStorage(serverType, usage) {
+		dockerStorage(serverType, usage, isE2E) {
 			if (serverType !== 'Server' || !usage.docker_disk_size) return {}
-			if (this.storageView !== 'Docker') return { storageSwitch: true }
+			const rootDiskLabel = isE2E ? 'Root disk' : 'Docker'
+			if (this.storageView !== 'Docker')
+				return { storageSwitch: true, rootDiskLabel }
 			return {
 				storageSwitch: true,
+				rootDiskLabel,
 				actionRequired: '',
 				progress_value: (usage.docker_disk / usage.docker_disk_size) * 100,
 				value: `${usage.docker_disk || 0} GB of ${Math.round(usage.docker_disk_size)} GB`,
 				help: '',
-				note: 'Auto Increase Storage is on',
+				note: isE2E ? '' : 'Auto Increase Storage is on',
 				actions: [],
 			}
 		},

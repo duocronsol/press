@@ -50,6 +50,7 @@ from press.press.doctype.communication_info.communication_info import (
 	get_communication_info,
 )
 from press.press.doctype.payment_due_extension.payment_due_extension import teams_with_running_extension
+from press.press.doctype.server import e2e
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.server.server_monitoring import RAVEN_SERVER_ALERTS_CHANNEL
 from press.press.doctype.server_activity.server_activity import log_server_activity
@@ -246,12 +247,14 @@ class BaseServer(Document, TagHelpers):
 
 		# Self-hosted servers have no disk_size, so measure against the plan's disk.
 		# Else any usage at all reads as "Low Storage".
-		capacity = doc.disk_size or (doc.current_plan or {}).get("disk") or 0
+		volume_size = doc.usage.get("volume_size")
+		capacity = doc.disk_size or volume_size or (doc.current_plan or {}).get("disk") or 0
+		doc.e2e_resize = self.provider == "Generic" and e2e.is_configured()
 
 		try:
 			doc.recommended_storage_increment = (
 				self.size_to_increase_by_for_20_percent_available(
-					mountpoint=self.guess_data_disk_mountpoint()
+					mountpoint="/home/frappe/benches" if volume_size else self.guess_data_disk_mountpoint()
 				)
 				if capacity and (doc.usage.get("disk", 0) >= warn_at_storage_percentage * capacity)
 				else 0
@@ -323,6 +326,11 @@ class BaseServer(Document, TagHelpers):
 
 		if not isinstance(server, str):
 			server = server.name
+
+		# Volumes of "Generic" servers on E2E Networks, see e2e.py
+		if self.provider == "Generic" and e2e.is_configured():
+			e2e.request_resize(self, server, increment, is_auto_triggered)
+			return
 
 		storage_price = frappe.db.get_value("Server Storage Plan", {"enabled": 1}, "price_usd") or 0
 		if is_limits_exceeded(storage_price * increment):

@@ -421,6 +421,8 @@ def usage(name):
 		result["docker_disk"] = result.get("disk", 0)
 		result["docker_disk_size"] = flt(root_size, 2)
 		result["disk"] = flt(volume_used, 2)
+		volume_size = prometheus_instant_value(f"node_filesystem_size_bytes{{{volume}}} / 1024^3")
+		result["volume_size"] = flt(volume_size, 2)
 	return result
 
 
