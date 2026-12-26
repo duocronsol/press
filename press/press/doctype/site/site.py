@@ -1350,6 +1350,9 @@ class Site(Document, TagHelpers):
 			else:
 				self.flags.new_site_agent_job_name = agent.new_site(self).name
 
+		if self.is_on_standalone:  # no proxy, so no upstream to register
+			return
+
 		server = frappe.get_all("Server", filters={"name": self.server}, fields=["proxy_server"], limit=1)[0]
 
 		agent = Agent(server.proxy_server, server_type="Proxy Server")
@@ -5437,6 +5440,9 @@ def process_new_site_job_update(job):  # noqa: C901
 		"status",
 		for_update=True,
 	)
+
+	if frappe.db.get_value("Server", job.server, "is_standalone"):
+		second = first  # standalone has no "Add Site to Upstream" job to wait for
 
 	if "Success" == first == second:
 		updated_status = "Active"
