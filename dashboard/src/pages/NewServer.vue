@@ -36,6 +36,12 @@
 		<lucide-alert-triangle class="mx-auto mb-4 h-6 w-6 text-red-600" />
 		<p>Please settle your outstanding invoices to create new servers.</p>
 	</div>
+	<!-- Local Duocron change: E2E Networks servers, when there is no cloud provider cluster -->
+	<E2ENewServer
+		v-else-if="$resources.e2eNewServer.data?.enabled"
+		:options="$resources.e2eNewServer.data"
+		@reload="$resources.e2eNewServer.reload()"
+	/>
 	<div
 		v-else-if="serverEnabled"
 		class="flex w-full justify-center px-4 sm:px-5"
@@ -1014,12 +1020,14 @@ import LucideServer from '~icons/lucide/server-off'
 import AlertBanner from '../components/AlertBanner.vue'
 import ClickToCopy from '../components/ClickToCopyField.vue'
 import Header from '../components/Header.vue'
+import E2ENewServer from '../components/server/E2ENewServer.vue'
 import ServerPlansCards from '../components/server/ServerPlansCards.vue'
 import { DashboardError } from '../utils/error'
 import { isSharedPlanType } from '../utils/serverPlanType'
 
 export default {
 	components: {
+		E2ENewServer,
 		ServerPlansCards,
 		LucideServer,
 		ClickToCopy,
@@ -1238,6 +1246,12 @@ export default {
 		},
 	},
 	resources: {
+		e2eNewServer() {
+			return {
+				url: 'press.press.doctype.server.e2e_new.new_server_options',
+				auto: true,
+			}
+		},
 		options() {
 			return {
 				url: 'press.api.server.options',

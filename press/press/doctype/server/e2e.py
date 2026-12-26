@@ -177,9 +177,9 @@ def plan_upgrade(server, increment: int, client: E2EClient) -> dict:
 	}
 
 
-def _run_on(server, command: str) -> str:
+def _run_on(server, command: str, host: str | None = None) -> str:
 	# raw_params: otherwise Ansible reads the words with "=" as settings of the module
-	result = AnsibleAdHoc(sources=f"{server.name},").run(command, raw_params=True)
+	result = AnsibleAdHoc(sources=f"{host or server.name},").run(command, raw_params=True)
 	if not result or result[0].get("status") != "Success":
 		raise E2EError(f"Command failed on {server.name}: {command}")
 	return result[0].get("output") or ""
@@ -303,11 +303,10 @@ def request_resize(app_server, target: str, increment: int, is_auto_triggered: b
 		frappe.throw(_("A resize of this server is already running"))
 
 
-def list_plans(client: E2EClient, os_version: str = OS_VERSION) -> dict[str, dict]:
+def list_plans(client: E2EClient, os_version: str = OS_VERSION, location: str = LOCATION) -> dict[str, dict]:
 	"""E2E's Ubuntu plans, by plan name (C3.16GB), with live prices."""
-	rows = client.request(
-		"GET", "images/", query={"category": "Ubuntu", "os": "Ubuntu", "osversion": os_version}
-	)
+	query = {"category": "Ubuntu", "os": "Ubuntu", "osversion": os_version, "location": location}
+	rows = client.request("GET", "images/", query=query)
 	plans = {}
 	for row in rows:
 		specs = row.get("specs") or {}
@@ -341,12 +340,8 @@ def _record_plan(server, e2e_plan: str):
 		server.create_subscription(name)
 
 
-def sync_plans(client: E2EClient | None = None) -> list[str]:
-	"""Copy E2E's plans and prices into Server Plans, and record the plan each server really has.
-
-	Only changes Press records. Safe to run again, for example after a price change.
-	"""
-	client = client or get_client()
+def save_plan(server_type: str, plan: dict) -> str:
+	"""Create or update the Server Plan of one E2E plan. Returns its name."""
 	cluster = frappe.db.get_value("Cluster", {"cloud_provider": "Generic"})
 	plan_type = frappe.db.get_value("Server Plan Type", {"title": PLAN_TYPE_TITLE})
 	if not plan_type:
@@ -362,47 +357,52 @@ def sync_plans(client: E2EClient | None = None) -> list[str]:
 			.insert()
 			.name
 		)
-
 	# Press copies the cluster's provider onto each plan, and that record has to exist
 	if not frappe.db.exists("Cloud Provider", "Generic"):
 		provider = frappe.get_doc({"doctype": "Cloud Provider", "title": "E2E Networks"})
 		provider.flags.ignore_mandatory = True  # no logo
 		provider.insert(set_name="Generic")
 
+	name = _plan_name(server_type, plan["name"])
+	exists = frappe.db.exists("Server Plan", name)
+	doc = frappe.get_doc("Server Plan", name) if exists else frappe.new_doc("Server Plan")
+	doc.update(
+		{
+			"enabled": 1,
+			"server_type": server_type,
+			"cluster": cluster,
+			"title": plan["name"],
+			"instance_type": plan["name"],
+			"vcpu": plan["vcpu"],
+			"memory": round(plan["memory_gb"] * 1024),
+			"disk": plan["disk_gb"],
+			"price_inr": plan["price_inr"],
+			"price_usd": flt(plan["price_inr"] / INR_PER_USD, 2),
+			"platform": "x86_64",
+			"plan_type": plan_type,
+			"machine_unavailable": 0 if plan["available"] else 1,
+			"ignore_machine_availability_sync": 1,
+		}
+	)
+	if not doc.roles:
+		doc.append("roles", {"role": "System Manager"})  # Press hides plans without a role
+	if exists:
+		doc.save()
+	else:
+		doc.insert(set_name=name)
+	return name
+
+
+def sync_plans(client: E2EClient | None = None) -> list[str]:
+	"""Copy E2E's plans and prices into Server Plans, and record the plan each server really has.
+
+	Only changes Press records. Safe to run again, for example after a price change.
+	"""
+	client = client or get_client()
 	names = []
 	e2e_plans = list_plans(client)
 	for server_type, series in PLAN_SERIES.items():
-		for plan in e2e_plans.values():
-			if plan["series"] != series:
-				continue
-			name = _plan_name(server_type, plan["name"])
-			exists = frappe.db.exists("Server Plan", name)
-			doc = frappe.get_doc("Server Plan", name) if exists else frappe.new_doc("Server Plan")
-			doc.update(
-				{
-					"enabled": 1,
-					"server_type": server_type,
-					"cluster": cluster,
-					"title": plan["name"],
-					"instance_type": plan["name"],
-					"vcpu": plan["vcpu"],
-					"memory": round(plan["memory_gb"] * 1024),
-					"disk": plan["disk_gb"],
-					"price_inr": plan["price_inr"],
-					"price_usd": flt(plan["price_inr"] / INR_PER_USD, 2),
-					"platform": "x86_64",
-					"plan_type": plan_type,
-					"machine_unavailable": 0 if plan["available"] else 1,
-					"ignore_machine_availability_sync": 1,
-				}
-			)
-			if not doc.roles:
-				doc.append("roles", {"role": "System Manager"})  # Press hides plans without a role
-			if exists:
-				doc.save()
-			else:
-				doc.insert(set_name=name)
-			names.append(name)
+		names += [save_plan(server_type, plan) for plan in e2e_plans.values() if plan["series"] == series]
 
 	for server_type in PLAN_SERIES:
 		for server_name in frappe.get_all(server_type, {"provider": "Generic", "status": "Active"}, pluck="name"):
@@ -653,7 +653,22 @@ def create_settings_fields():
 					"fieldtype": "Password",
 					"label": "E2E API Token",
 					"insert_after": "e2e_api_key",
-					"description": "Needs write access to resize volumes and plans",
+					"description": "Needs write access to resize volumes and plans, and to create servers",
+				},
+				# Used by the New Server page, see e2e_new.py
+				{
+					"fieldname": "e2e_catalogue",
+					"fieldtype": "Long Text",
+					"label": "E2E Catalogue",
+					"hidden": 1,
+					"insert_after": "e2e_api_token",
+				},
+				{
+					"fieldname": "e2e_new_server_state",
+					"fieldtype": "Long Text",
+					"label": "E2E New Server State",
+					"hidden": 1,
+					"insert_after": "e2e_catalogue",
 				},
 			]
 		},
