@@ -85,22 +85,23 @@ def next_hostnames() -> dict[str, str]:
 
 
 def _enabled() -> bool:
-	"""E2E Networks only, where Press's own New Server page is empty (a "Generic" cluster).
-
-	With a public cloud cluster (AWS, DigitalOcean, OCI, ...) or hybrid servers, Press's page is kept.
-	"""
+	"""Whether this Press offers the E2E Networks form: E2E is in use and has a "Generic" cluster."""
 	if "System Manager" not in frappe.get_roles():
 		return False
-	team = get_current_team(get_doc=True)
-	if not team.servers_enabled or team.hybrid_servers_enabled:
+	if not get_current_team(get_doc=True).servers_enabled:
 		return False
-	if not (e2e.is_configured() or _get_json("e2e_catalogue")):  # E2E is not in use
+	if not (e2e.is_configured() or _get_json("e2e_catalogue")):
 		return False
-	if not frappe.db.exists("Cluster", {"cloud_provider": "Generic", "status": "Active"}):
-		return False
-	return not frappe.db.exists(
-		"Cluster", {"cloud_provider": ("!=", "Generic"), "public": 1, "status": "Active"}
-	)
+	return bool(frappe.db.exists("Cluster", {"cloud_provider": "Generic", "status": "Active"}))
+
+
+def _other_page() -> str | None:
+	"""Label of the switch to Press's own New Server page. None when that page has nothing to offer."""
+	if frappe.db.exists("Cluster", {"cloud_provider": ("!=", "Generic"), "public": 1, "status": "Active"}):
+		return "Cloud providers"
+	if get_current_team(get_doc=True).hybrid_servers_enabled:
+		return "Hybrid server"
+	return None
 
 
 @frappe.whitelist()
@@ -110,6 +111,7 @@ def new_server_options() -> dict:
 	catalogue = _catalogue()
 	return {
 		"enabled": True,
+		"other_page": _other_page(),
 		"configured": e2e.is_configured(),
 		"fetched": catalogue.get("fetched"),
 		"plans": catalogue.get("regions", {}),

@@ -10,6 +10,17 @@
 		</Header>
 	</div>
 
+	<!-- Local Duocron change: Press's own page or E2E Networks, when both can create servers -->
+	<div v-if="showProviderSwitch" class="flex justify-center px-4 pt-4">
+		<TabButtons
+			:buttons="[
+				{ label: $resources.e2eNewServer.data.other_page, value: 'press' },
+				{ label: 'E2E Networks', value: 'e2e' },
+			]"
+			v-model="providerChoice"
+		/>
+	</div>
+
 	<div
 		v-if="!$team.doc?.is_desk_user && !$session.hasServerCreationAccess"
 		class="mx-auto mt-60 w-fit rounded-md border border-dashed px-12 py-8 text-center text-ink-gray-6"
@@ -36,9 +47,9 @@
 		<lucide-alert-triangle class="mx-auto mb-4 h-6 w-6 text-red-600" />
 		<p>Please settle your outstanding invoices to create new servers.</p>
 	</div>
-	<!-- Local Duocron change: E2E Networks servers, when there is no cloud provider cluster -->
+	<!-- Local Duocron change: E2E Networks servers -->
 	<E2ENewServer
-		v-else-if="$resources.e2eNewServer.data?.enabled"
+		v-else-if="showE2E"
 		:options="$resources.e2eNewServer.data"
 		@reload="$resources.e2eNewServer.reload()"
 	/>
@@ -1016,6 +1027,7 @@
 	</div>
 </template>
 <script>
+import { TabButtons } from 'frappe-ui'
 import LucideServer from '~icons/lucide/server-off'
 import AlertBanner from '../components/AlertBanner.vue'
 import ClickToCopy from '../components/ClickToCopyField.vue'
@@ -1028,6 +1040,7 @@ import { isSharedPlanType } from '../utils/serverPlanType'
 export default {
 	components: {
 		E2ENewServer,
+		TabButtons,
 		ServerPlansCards,
 		LucideServer,
 		ClickToCopy,
@@ -1057,6 +1070,7 @@ export default {
 			avoidAutoResetPlanSelection: false,
 			spendingLimitExceeded: false,
 			hasUnpaidInvoices: false,
+			providerChoice: 'press',
 		}
 	},
 	watch: {
@@ -1450,6 +1464,23 @@ export default {
 		},
 	},
 	computed: {
+		showProviderSwitch() {
+			const data = this.$resources.e2eNewServer.data
+			return Boolean(
+				data?.enabled &&
+					data.other_page &&
+					(this.$team.doc?.is_desk_user ||
+						this.$session.hasServerCreationAccess) &&
+					!this.spendingLimitExceeded &&
+					!this.hasUnpaidInvoices,
+			)
+		},
+		showE2E() {
+			const data = this.$resources.e2eNewServer.data
+			return Boolean(
+				data?.enabled && (!data.other_page || this.providerChoice === 'e2e'),
+			)
+		},
 		options() {
 			return this.$resources.options.data
 		},
