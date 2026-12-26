@@ -731,10 +731,9 @@ def fail_old_jobs():
 			"job_id": ("!=", 0),
 			"creation": ("<", add_days(None, -STUCK_JOB_DAYS)),
 		},
-		limit=100,
-		order_by="RAND()",
 		pluck="name",
 	)
+	failed_jobs = random.sample(failed_jobs, min(100, len(failed_jobs)))
 	update_status(failed_jobs, "Failure")
 
 	delivery_failed_jobs = frappe.db.get_all(
@@ -745,10 +744,9 @@ def fail_old_jobs():
 			# A 4xx answer finishes a job with job_id 0, so skip finished jobs
 			"status": ("in", ["Undelivered", "Pending", "Running"]),
 		},
-		limit=100,
-		order_by="RAND()",
 		pluck="name",
 	)
+	delivery_failed_jobs = random.sample(delivery_failed_jobs, min(100, len(delivery_failed_jobs)))
 
 	update_status(delivery_failed_jobs, "Delivery Failure")
 

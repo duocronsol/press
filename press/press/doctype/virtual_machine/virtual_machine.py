@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 from __future__ import annotations
 
+import random
 import base64
 import ipaddress
 import time
@@ -3534,10 +3535,9 @@ def snapshot_aws_servers():
 			"series": "f",
 			"disable_server_snapshot": 0,
 		},
-		order_by="RAND()",
 		pluck="name",
-		limit_page_length=50,
 	)
+	machines = random.sample(machines, min(50, len(machines)))
 	for machine in machines:
 		if has_job_timeout_exceeded():
 			return

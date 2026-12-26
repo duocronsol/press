@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import random
 import contextlib
 import json
 import math
@@ -6148,9 +6149,8 @@ def sync_sites_setup_wizard_complete_status():
 			"team": ("!=", team_name),
 		},
 		pluck="name",
-		order_by="RAND()",
-		limit=100,
 	)
+	sites = random.sample(sites, min(100, len(sites)))
 	for site in sites:
 		frappe.enqueue(
 			"press.press.doctype.site.site.fetch_setup_wizard_complete_status_if_site_exists",

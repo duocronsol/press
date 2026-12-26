@@ -224,7 +224,6 @@ class PressScheduledJobType(ScheduledJobType):
 			queue=self.get_queue_name(),
 			job_type=self.method,
 			job_id=self.rq_job_id,
-			scheduled_job_type=self.name,
 			at_front=True,
 		)
 		return True
