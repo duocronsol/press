@@ -500,7 +500,7 @@ def server_metrics(name, query, timezone, start, end, server_type=None):
 			lambda x: x["mode"],
 		),
 		"network": (
-			f"""rate(node_network_receive_bytes_total{{instance="{name}", job="node", device=~"ens.*"}}[{rate_interval}s]) * 8""",
+			f"""rate(node_network_receive_bytes_total{{instance="{name}", job="node", device=~"ens.*|eth.*"}}[{rate_interval}s]) * 8""",
 			lambda x: x["device"],
 		),
 		"iops": (
