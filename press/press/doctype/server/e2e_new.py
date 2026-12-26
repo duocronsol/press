@@ -85,8 +85,16 @@ def next_hostnames() -> dict[str, str]:
 
 
 def _enabled() -> bool:
-	"""This page is for a Press that has only "Generic" clusters, where Press's own page is empty."""
+	"""E2E Networks only, where Press's own New Server page is empty (a "Generic" cluster).
+
+	With a public cloud cluster (AWS, DigitalOcean, OCI, ...) or hybrid servers, Press's page is kept.
+	"""
 	if "System Manager" not in frappe.get_roles():
+		return False
+	team = get_current_team(get_doc=True)
+	if not team.servers_enabled or team.hybrid_servers_enabled:
+		return False
+	if not (e2e.is_configured() or _get_json("e2e_catalogue")):  # E2E is not in use
 		return False
 	if not frappe.db.exists("Cluster", {"cloud_provider": "Generic", "status": "Active"}):
 		return False

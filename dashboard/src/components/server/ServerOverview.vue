@@ -491,7 +491,7 @@ export default {
 
 			// "Generic" servers on E2E Networks: only an attached volume can be resized from here
 			const isE2E = doc.provider === 'Generic'
-			const volumeSize = Math.round(currentUsage.volume_size || 0)
+			const volumeSize = isE2E ? Math.round(currentUsage.volume_size || 0) : 0
 			const totalDisk = volumeSize || diskSize || currentPlan?.disk
 
 			return [

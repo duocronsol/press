@@ -245,10 +245,12 @@ class BaseServer(Document, TagHelpers):
 
 		doc.communication_infos = self.get_communication_infos()
 
-		# Self-hosted servers have no disk_size, so measure against the plan's disk.
-		# Else any usage at all reads as "Low Storage".
-		volume_size = doc.usage.get("volume_size")
-		capacity = doc.disk_size or volume_size or (doc.current_plan or {}).get("disk") or 0
+		volume_size = doc.usage.get("volume_size")  # "Generic" servers only, see press.api.server.usage
+		capacity = doc.disk_size
+		if self.provider == "Generic":
+			# No disk_size on these servers, so measure against the volume or the plan's disk.
+			# Else any usage at all reads as "Low Storage".
+			capacity = capacity or volume_size or (doc.current_plan or {}).get("disk") or float("inf")
 		doc.e2e_resize = self.provider == "Generic" and e2e.is_configured()
 
 		try:
@@ -256,7 +258,7 @@ class BaseServer(Document, TagHelpers):
 				self.size_to_increase_by_for_20_percent_available(
 					mountpoint="/home/frappe/benches" if volume_size else self.guess_data_disk_mountpoint()
 				)
-				if capacity and (doc.usage.get("disk", 0) >= warn_at_storage_percentage * capacity)
+				if (doc.usage.get("disk", 0) >= warn_at_storage_percentage * capacity)
 				else 0
 			)
 		except TypeError:

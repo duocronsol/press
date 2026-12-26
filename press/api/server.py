@@ -65,6 +65,14 @@ def get_bench_volume_query(name: str) -> str:
 	return f'instance="{name}", job="node", mountpoint="{BENCH_VOLUME_MOUNT_POINT}"'
 
 
+def is_generic_server(name: str) -> bool:
+	"""Our E2E Networks servers. Cloud providers keep Press's own storage and network queries."""
+	return "Generic" in (
+		frappe.db.get_value("Server", name, "provider"),
+		frappe.db.get_value("Database Server", name, "provider"),
+	)
+
+
 def get_mount_point(server: str, server_type=None) -> str:
 	"""Guess mount point from server"""
 	if server_type is None:
@@ -412,9 +420,11 @@ def usage(name):
 	# Benches on their own volume: the dashboard's "Disk" view shows that volume,
 	# and its "Docker" view shows the root disk, where Docker keeps its images.
 	volume = get_bench_volume_query(name)
-	volume_used = prometheus_instant_value(
-		f"(node_filesystem_size_bytes{{{volume}}} - node_filesystem_avail_bytes{{{volume}}}) / 1024^3"
-	)
+	volume_used = None
+	if is_generic_server(name):
+		volume_used = prometheus_instant_value(
+			f"(node_filesystem_size_bytes{{{volume}}} - node_filesystem_avail_bytes{{{volume}}}) / 1024^3"
+		)
 	if volume_used is not None:
 		root = f'instance="{name}", job="node", mountpoint="/"'
 		root_size = prometheus_instant_value(f"node_filesystem_size_bytes{{{root}}} / 1024^3")
@@ -450,9 +460,11 @@ def total_resource(name):
 		if response:
 			result[usage_type] = response[0]["values"][-1]
 
-	volume_size = prometheus_instant_value(
-		f"node_filesystem_size_bytes{{{get_bench_volume_query(name)}}} / 1024^3"
-	)
+	volume_size = None
+	if is_generic_server(name):
+		volume_size = prometheus_instant_value(
+			f"node_filesystem_size_bytes{{{get_bench_volume_query(name)}}} / 1024^3"
+		)
 	if volume_size is not None:
 		result["disk"] = volume_size
 	return result
@@ -516,7 +528,9 @@ def server_metrics(name, query, timezone, start, end, server_type=None):
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)
-	space_mount_points = f"{mount_point}|{BENCH_VOLUME_MOUNT_POINT}"
+	generic = is_generic_server(name)
+	space_mount_points = f"{mount_point}|{BENCH_VOLUME_MOUNT_POINT}" if generic else mount_point
+	network_devices = "ens.*|eth.*" if generic else "ens.*"
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
 	end = datetime.fromisoformat(end.replace("Z", "+00:00"))
 	timegrain = prometheus_timegrain(start, end)
@@ -530,7 +544,7 @@ def server_metrics(name, query, timezone, start, end, server_type=None):
 			lambda x: x["mode"],
 		),
 		"network": (
-			f"""rate(node_network_receive_bytes_total{{instance="{name}", job="node", device=~"ens.*|eth.*"}}[{rate_interval}s]) * 8""",
+			f"""rate(node_network_receive_bytes_total{{instance="{name}", job="node", device=~"{network_devices}"}}[{rate_interval}s]) * 8""",
 			lambda x: x["device"],
 		),
 		"iops": (
