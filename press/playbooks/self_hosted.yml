@@ -18,4 +18,3 @@
     - role: statsd_exporter
     - role: filebeat
     - role: gpg_config
-    - role: user_ssh_certificate

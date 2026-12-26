@@ -11,4 +11,3 @@
     - role: deadlock_logger_rename
     - role: filebeat_rename
     - role: sshd_hardening
-    - role: user_ssh_certificate
