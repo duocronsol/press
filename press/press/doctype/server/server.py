@@ -1738,6 +1738,10 @@ class BaseServer(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	def change_plan(self, plan: str, ignore_card_setup=False, upgrade_disk: bool = False):
+		# "Generic" servers have no Virtual Machine record, see e2e.py
+		if self.provider == "Generic":
+			e2e.request_plan_change(self, plan)
+			return
 		plan_doc: ServerPlan = frappe.get_doc("Server Plan", plan)
 		self.can_change_plan(ignore_card_setup, new_plan=plan_doc, upgrade_disk=upgrade_disk)
 		if plan_doc.name != self.plan:

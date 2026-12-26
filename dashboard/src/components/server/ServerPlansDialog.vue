@@ -10,6 +10,7 @@
 					onClick: changePlan,
 					disabled:
 					!plan ||
+					(isE2E && isDowngrade) ||
 					(plan?.name === $server?.doc.plan && !upgradesDisk) ||
 					(($server?.doc?.provider === 'Hetzner' ||
 						$server?.doc?.provider === 'DigitalOcean') &&
@@ -22,10 +23,16 @@
 		v-model="show"
 	>
 		<template #body-content>
-			<!-- Don't show premium plans for Hetzner & DigitalOcean -->
+			<p v-if="isE2E" class="mb-4 text-p-base text-ink-gray-7">
+				Only a bigger plan can be chosen. All sites that use this server go down
+				while E2E upgrades it. Prices are per month.
+			</p>
+
+			<!-- Don't show premium plans for Hetzner, DigitalOcean & E2E -->
 			<div
 				class="mb-4 mt-2 w-full space-y-2"
 				v-if="
+					!isE2E &&
 					this.$server?.doc?.provider != 'Hetzner' &&
 					this.$server?.doc?.provider != 'DigitalOcean'
 				"
@@ -231,6 +238,26 @@ export default {
 		changePlan() {
 			// TODO: Add confirmation dialog for hetzner plan upgrade
 
+			// "Generic" servers on E2E Networks, see press/press/doctype/server/e2e.py
+			if (this.isE2E) {
+				this.show = false
+				return confirmDialog({
+					title: 'Upgrade Server Plan',
+					message: `
+						Upgrade to <b>${this.plan.title}</b> for
+						<b>${this.$format.planTitle(this.plan)}/mo</b>?<br><br>
+						All sites that use this server go down while E2E powers it off and
+						upgrades it. You cannot go back to a smaller plan.
+					`,
+					primaryAction: {
+						label: 'Upgrade',
+						variant: 'solid',
+						theme: 'red',
+						onClick: ({ hide }) => this.submitPlanChange().then(hide),
+					},
+				})
+			}
+
 			if (this.isDowngrade) {
 				const planLabel = (plan) =>
 					`${this.$format.planTitle(plan)}/mo (${plan.vcpu} vCPU / ${this.$format.bytes(plan.memory, 0, 2)} RAM)`
@@ -279,7 +306,11 @@ export default {
 							? `${this.$format.planTitle(plan)}/mo`
 							: this.$server.doc.plan
 
-						this.$toast.success(`Plan changed to ${formattedPlan}`)
+						this.$toast.success(
+							this.isE2E
+								? 'Upgrade started. The result will be a comment on the server.'
+								: `Plan changed to ${formattedPlan}`,
+						)
 					},
 				},
 			)
@@ -288,6 +319,9 @@ export default {
 	computed: {
 		$server() {
 			return getCachedDocumentResource(this.cleanedServerType, this.server)
+		},
+		isE2E() {
+			return this.$server?.doc?.provider === 'Generic'
 		},
 		isUnifiedHetznerServer() {
 			const doc = this.$server?.doc

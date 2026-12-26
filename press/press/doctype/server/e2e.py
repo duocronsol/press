@@ -1,10 +1,18 @@
-"""Grow the E2E Networks block volume of a "Generic" server from Press. Local Duocron change.
+"""Resize "Generic" servers on E2E Networks from Press. Local Duocron change.
 
 E2E is not a Press cloud provider, so Press cannot resize anything on these servers by itself.
-This asks E2E to grow the one volume attached to a server, then grows the ext4 filesystem on it.
-A volume cannot be made smaller again, and E2E bills the new size. Nothing here reboots a server.
 
-Rebuild: bench --site <site> execute press.press.doctype.server.e2e.create_settings_fields
+Volume: ask E2E to grow the one volume attached to a server, then grow the ext4 filesystem on it.
+A volume cannot be made smaller again. Growing a volume never reboots the server.
+
+Plan: copy E2E's plans into Server Plans, and upgrade a server from the Change Plan button.
+An upgrade powers the server off, so every site using it is down until it is back.
+
+E2E bills the new size or plan.
+
+After a fresh install:
+  bench --site <site> execute press.press.doctype.server.e2e.create_settings_fields
+  bench --site <site> execute press.press.doctype.server.e2e.sync_plans
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ import time
 import frappe
 import requests
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import add_days, cint, flt, now_datetime
 from frappe.utils.password import get_decrypted_password
 
 from press.press.doctype.ansible_console.ansible_console import AnsibleAdHoc
@@ -27,6 +35,25 @@ LOCATION = "Chennai"
 MAX_INCREMENT_GB = 500
 WAIT_TRIES = 30
 WAIT_SECONDS = 10
+POWER_TRIES = 30  # 5 minutes
+UPGRADE_TRIES = 120  # 20 minutes
+BOOT_TRIES = 60  # 10 minutes
+
+PLAN_SERIES = {"Server": "C3", "Database Server": "M3"}
+PLAN_LABELS = {"Server": "App", "Database Server": "DB"}
+PLAN_TYPE_TITLE = "E2E"
+OS_VERSION = "22.04"
+INR_PER_USD = 85  # only for price_usd, which Press uses to sort plans and to see that they are paid
+
+# What must still be there after an upgrade. No Jinja braces: Ansible would fill them in.
+STATE_COMMAND = (
+	"echo cpus=$(nproc); echo memory_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo); "
+	"for s in docker mariadb nginx supervisor redis-server; do "
+	"systemctl is-active --quiet $s && echo service=$s; done; "
+	"for c in $(docker ps 2>/dev/null | awk 'NR>1 {print $NF}'); do echo container=$c; done; "
+	"for p in $(supervisorctl status | awk '$2 == \"RUNNING\" {print $1}'); do echo program=$p; done; "
+	"findmnt -n /home/frappe/benches >/dev/null && echo volume=mounted; true"
+)
 
 
 class E2EError(frappe.ValidationError):
@@ -39,15 +66,21 @@ class E2EClient:
 		self._api_key = api_key
 		self._api_token = api_token.strip().removeprefix("Bearer ").strip()
 
-	def request(self, method: str, path: str, body: dict | None = None):
+	def request(self, method: str, path: str, body: dict | None = None, query: dict | None = None):
 		# "secret_" keeps Frappe's traceback logger from printing these
 		secret_params = {"apikey": self._api_key, "project_id": self.project_id, "location": LOCATION}
 		if method == "GET":
 			secret_params["per_page"] = 100
+		secret_params.update(query or {})
 		secret_headers = {"Authorization": f"Bearer {self._api_token}"}
 		try:
 			response = requests.request(
-				method, API_URL + path, params=secret_params, headers=secret_headers, json=body, timeout=30
+				method,
+				API_URL + path,
+				params=secret_params,
+				headers=secret_headers,
+				json=body,
+				timeout=30 if method == "GET" else 180,
 			)
 			data = response.json()
 		except (requests.RequestException, ValueError) as e:
@@ -90,8 +123,8 @@ def _size_in_gb(size_string: str) -> int:
 	return round(float(match.group(1)) * (1000 if match.group(2) == "TB" else 1))
 
 
-def find_volume(server, client: E2EClient) -> dict:
-	"""The one volume attached to the E2E node that has this server's IP addresses."""
+def find_node(server, client: E2EClient) -> dict:
+	"""The E2E node that has this server's IP addresses."""
 	nodes = [
 		node
 		for node in client.request("GET", "nodes/")
@@ -99,11 +132,16 @@ def find_volume(server, client: E2EClient) -> dict:
 	]
 	if len(nodes) != 1:
 		raise E2EError(f"Found {len(nodes)} E2E servers with the IP addresses of {server.name}")
+	return nodes[0]
 
+
+def find_volume(server, client: E2EClient) -> dict:
+	"""The one volume attached to the E2E node of this server."""
+	node = find_node(server, client)
 	volumes = [
 		volume
 		for volume in client.request("GET", "block_storage/")
-		if ((volume.get("vm_detail") or {}).get("node_id") or {}).get("id") == nodes[0]["id"]
+		if ((volume.get("vm_detail") or {}).get("node_id") or {}).get("id") == node["id"]
 	]
 	if not volumes:
 		raise E2EError(f"{server.name} has no attached volume. Resize its disk in the E2E console.")
@@ -140,7 +178,8 @@ def plan_upgrade(server, increment: int, client: E2EClient) -> dict:
 
 
 def _run_on(server, command: str) -> str:
-	result = AnsibleAdHoc(sources=f"{server.name},").run(command)
+	# raw_params: otherwise Ansible reads the words with "=" as settings of the module
+	result = AnsibleAdHoc(sources=f"{server.name},").run(command, raw_params=True)
 	if not result or result[0].get("status") != "Success":
 		raise E2EError(f"Command failed on {server.name}: {command}")
 	return result[0].get("output") or ""
@@ -175,12 +214,17 @@ def dry_run(server_type: str, server_name: str, increment: int, client: E2EClien
 	return plan
 
 
-def _wait_until(check, failure: str):
-	for _attempt in range(WAIT_TRIES):
-		if check():
-			return
+def _wait_until(check, failure: str, tries: int | None = None):
+	"""Poll until check() is true. A failed poll is tried again: E2E and SSH fail while busy."""
+	last_error = ""
+	for _attempt in range(tries or WAIT_TRIES):
+		try:
+			if check():
+				return
+		except E2EError as e:
+			last_error = f" (last error: {e})"
 		time.sleep(WAIT_SECONDS)
-	raise E2EError(failure)
+	raise E2EError(failure + last_error)
 
 
 def resize_volume(server_type: str, server_name: str, increment: int, client: E2EClient | None = None):
@@ -259,6 +303,327 @@ def request_resize(app_server, target: str, increment: int, is_auto_triggered: b
 		frappe.throw(_("A resize of this server is already running"))
 
 
+def list_plans(client: E2EClient, os_version: str = OS_VERSION) -> dict[str, dict]:
+	"""E2E's Ubuntu plans, by plan name (C3.16GB), with live prices."""
+	rows = client.request(
+		"GET", "images/", query={"category": "Ubuntu", "os": "Ubuntu", "osversion": os_version}
+	)
+	plans = {}
+	for row in rows:
+		specs = row.get("specs") or {}
+		plans[row["name"]] = {
+			"name": row["name"],
+			"sku": row["plan"],
+			"image": row["image"],
+			"series": specs.get("series"),
+			"vcpu": cint(specs.get("cpu")),
+			"memory_gb": flt(specs.get("ram")),
+			"disk_gb": cint(specs.get("disk_space")),
+			"price_inr": flt(specs.get("price_per_month"), 2),
+			"available": bool(row.get("available_inventory_status")),
+		}
+	return plans
+
+
+def _plan_name(server_type: str, e2e_plan: str) -> str:
+	return f"E2E-{PLAN_LABELS[server_type]}-{e2e_plan}"
+
+
+def _record_plan(server, e2e_plan: str):
+	"""Point the server's Press records at the plan it has on E2E. Changes nothing on E2E."""
+	name = _plan_name(server.doctype, e2e_plan)
+	server.reload()
+	if server.plan == name or not frappe.db.exists("Server Plan", name):
+		return
+	if server.subscription:
+		server._change_plan(frappe.get_doc("Server Plan", name))
+	else:
+		server.create_subscription(name)
+
+
+def sync_plans(client: E2EClient | None = None) -> list[str]:
+	"""Copy E2E's plans and prices into Server Plans, and record the plan each server really has.
+
+	Only changes Press records. Safe to run again, for example after a price change.
+	"""
+	client = client or get_client()
+	cluster = frappe.db.get_value("Cluster", {"cloud_provider": "Generic"})
+	plan_type = frappe.db.get_value("Server Plan Type", {"title": PLAN_TYPE_TITLE})
+	if not plan_type:
+		plan_type = (
+			frappe.get_doc(
+				{
+					"doctype": "Server Plan Type",
+					"title": PLAN_TYPE_TITLE,
+					"description": "E2E Networks plans",
+					"order_in_list": 1,
+				}
+			)
+			.insert()
+			.name
+		)
+
+	# Press copies the cluster's provider onto each plan, and that record has to exist
+	if not frappe.db.exists("Cloud Provider", "Generic"):
+		provider = frappe.get_doc({"doctype": "Cloud Provider", "title": "E2E Networks"})
+		provider.flags.ignore_mandatory = True  # no logo
+		provider.insert(set_name="Generic")
+
+	names = []
+	e2e_plans = list_plans(client)
+	for server_type, series in PLAN_SERIES.items():
+		for plan in e2e_plans.values():
+			if plan["series"] != series:
+				continue
+			name = _plan_name(server_type, plan["name"])
+			exists = frappe.db.exists("Server Plan", name)
+			doc = frappe.get_doc("Server Plan", name) if exists else frappe.new_doc("Server Plan")
+			doc.update(
+				{
+					"enabled": 1,
+					"server_type": server_type,
+					"cluster": cluster,
+					"title": plan["name"],
+					"instance_type": plan["name"],
+					"vcpu": plan["vcpu"],
+					"memory": round(plan["memory_gb"] * 1024),
+					"disk": plan["disk_gb"],
+					"price_inr": plan["price_inr"],
+					"price_usd": flt(plan["price_inr"] / INR_PER_USD, 2),
+					"platform": "x86_64",
+					"plan_type": plan_type,
+					"machine_unavailable": 0 if plan["available"] else 1,
+					"ignore_machine_availability_sync": 1,
+				}
+			)
+			if not doc.roles:
+				doc.append("roles", {"role": "System Manager"})  # Press hides plans without a role
+			if exists:
+				doc.save()
+			else:
+				doc.insert(set_name=name)
+			names.append(name)
+
+	for server_type in PLAN_SERIES:
+		for server_name in frappe.get_all(server_type, {"provider": "Generic", "status": "Active"}, pluck="name"):
+			server = frappe.get_doc(server_type, server_name)
+			try:
+				node = client.request("GET", f"nodes/{find_node(server, client)['id']}/")
+			except E2EError as e:
+				print(f"Plan of {server_name} not recorded: {e}")
+				continue
+			_record_plan(server, node["plan"])
+	return names
+
+
+def _node(client: E2EClient, node_id: int) -> dict:
+	return client.request("GET", f"nodes/{node_id}/")
+
+
+def _server_group(server) -> list:
+	"""The server and, for a database server, the app servers whose sites use it."""
+	servers = [server]
+	if server.doctype == "Database Server":
+		filters = {"database_server": server.name, "status": ("!=", "Archived")}
+		servers += [frappe.get_doc("Server", name) for name in frappe.get_all("Server", filters, pluck="name")]
+	return servers
+
+
+def _check_idle(servers: list):
+	for server in servers:
+		if server.halt_agent_jobs:
+			raise E2EError(f"Agent jobs are halted on {server.name}: another operation may be running")
+		if frappe.db.exists(
+			"Agent Job",
+			{
+				"server": server.name,
+				"status": ("in", ("Undelivered", "Pending", "Running")),
+				"creation": (">", add_days(now_datetime(), -2)),
+			},
+		):
+			raise E2EError(f"A job is running on {server.name}. Try again when it has finished.")
+		if server.doctype == "Server" and frappe.db.exists(
+			"Deploy Candidate Build",
+			{"build_server": server.name, "status": ("in", ("Pending", "Preparing", "Running"))},
+		):
+			raise E2EError(f"A bench is being built on {server.name}. Try again when it has finished.")
+
+
+def plan_change(server, plan_name: str, client: E2EClient) -> dict:
+	"""Every check for an upgrade, and the request that would do it. Changes nothing."""
+	plan_doc = frappe.get_doc("Server Plan", plan_name)
+	if plan_doc.server_type != server.doctype or not plan_doc.enabled:
+		raise E2EError(f"{plan_name} is not a plan for this server")
+
+	node_id = find_node(server, client)["id"]
+	node = _node(client, node_id)
+	if node.get("status") != "Running":
+		raise E2EError(f"{server.name} is {node.get('status')} on E2E, not Running")
+	if not node.get("is_upgradable") or node.get("is_locked"):
+		raise E2EError(f"E2E does not allow an upgrade of {server.name}: it is locked or not upgradable")
+	if node.get("committed_info"):
+		raise E2EError(f"{server.name} is on a committed plan. Change it in the E2E console.")
+
+	plans = list_plans(client, (node.get("os_info") or {}).get("version") or OS_VERSION)
+	current, target = plans.get(node.get("plan")), plans.get(plan_doc.instance_type)
+	if not current or not target:
+		raise E2EError(f"E2E does not list the plan {plan_doc.instance_type if current else node.get('plan')}")
+	if not target["available"]:
+		raise E2EError(f"E2E has no {target['name']} available right now")
+	if target["series"] != current["series"]:
+		raise E2EError(f"Choose a {current['series']} plan")
+	sizes = ("vcpu", "memory_gb", "disk_gb")
+	if any(target[k] < current[k] for k in sizes) or all(target[k] == current[k] for k in sizes):
+		raise E2EError(f"Only a bigger plan than {current['name']} can be chosen")
+	_check_idle(_server_group(server))
+
+	return {
+		"node_id": node_id,
+		"current": current,
+		"target": target,
+		"path": f"nodes/upgrade/{node_id}",
+		"body": {"plan": target["sku"], "image": target["image"]},
+	}
+
+
+def _set_halted(servers: list, halted: bool):
+	for server in servers:
+		frappe.db.set_value(server.doctype, server.name, "halt_agent_jobs", halted)
+	frappe.db.commit()
+
+
+def _power_on(client: E2EClient, node_id: int):
+	def running():
+		if _node(client, node_id).get("status") == "Running":
+			return True
+		client.request("PUT", f"nodes/{node_id}/actions/", {"type": "power_on"})
+		return False
+
+	_wait_until(running, "The server did not start. Start it in the E2E console.", POWER_TRIES)
+
+
+def _state(server) -> set[str]:
+	return set(_run_on(server, STATE_COMMAND).split())
+
+
+def _missing(before: set[str], after: set[str], target: dict) -> list[str]:
+	values = dict(line.split("=", 1) for line in after if "=" in line)
+	problems = sorted(
+		f"{line} is missing" for line in before - after if line.startswith(("service=", "container=", "program=", "volume="))
+	)
+	if cint(values.get("cpus")) < target["vcpu"]:
+		problems.append(f"the server has {values.get('cpus')} CPUs, expected {target['vcpu']}")
+	if cint(values.get("memory_kb")) < target["memory_gb"] * 1e6 * 0.9:
+		problems.append(f"the server has less than {target['memory_gb']:g} GB of memory")
+	return problems
+
+
+def _wait_for_server(server, before: set[str], target: dict) -> list[str]:
+	"""Wait for SSH and for everything that ran before. Returns what is still missing."""
+	problems = None
+
+	def all_back():
+		nonlocal problems
+		problems = _missing(before, _state(server), target)
+		return not problems
+
+	try:
+		_wait_until(all_back, "", BOOT_TRIES)
+	except E2EError:
+		if problems is None:
+			raise E2EError(f"{server.name} does not answer over SSH") from None
+	return problems
+
+
+def change_node_plan(server_type: str, server_name: str, plan_name: str, client: E2EClient | None = None):
+	"""Background job: power the node off, upgrade it at E2E, power it on, check it."""
+	server = frappe.get_doc(server_type, server_name)
+	halted, change = [], None
+	powered_off = sent = False
+	try:
+		client = client or get_client()
+		change = plan_change(server, plan_name, client)
+		node_id, target = change["node_id"], change["target"]
+		before = _state(server)
+
+		halted = _server_group(server)
+		_set_halted(halted, True)
+		powered_off = True
+		client.request("PUT", f"nodes/{node_id}/actions/", {"type": "power_off"})
+		_wait_until(
+			lambda: _node(client, node_id).get("status") == "Powered off",
+			"The server did not power off",
+			POWER_TRIES,
+		)
+
+		sent = True
+		client.request("PUT", change["path"], change["body"])
+		_wait_until(
+			lambda: _node(client, node_id).get("plan") == target["name"],
+			f"E2E does not report the plan {target['name']} yet",
+			UPGRADE_TRIES,
+		)
+		_power_on(client, node_id)
+		problems = _wait_for_server(server, before, target)
+		_record_plan(server, target["name"])
+
+		message = (
+			f"Upgraded from {change['current']['name']} to {target['name']} on E2E. "
+			"The MariaDB buffer pool and the worker counts were not changed."
+		)
+		if problems:
+			message += " CHECK THE SERVER: " + "; ".join(problems) + "."
+			log_error("E2E Plan Change Check", server=server_name, problems=problems)
+		server.add_comment("Info", message)
+		frappe.db.commit()
+	except Exception as e:
+		frappe.db.rollback()
+		notes = [f"Plan change failed: {e}."]
+		if powered_off:
+			try:
+				_power_on(client, change["node_id"])
+				notes.append("E2E shows the server as running: check its sites.")
+			except Exception as start_error:
+				notes.append(f"IMPORTANT: {start_error}")
+		if sent:
+			try:
+				actual = _node(client, change["node_id"]).get("plan")
+				if actual == change["target"]["name"]:
+					_record_plan(server, actual)
+					notes.append(f"E2E shows the new plan {actual}: it is billed and now recorded in Press.")
+				else:
+					notes.append(f"E2E shows the plan {actual}. Check the E2E console before trying again.")
+			except Exception:
+				notes.append("Could not read the plan from E2E: check the E2E console.")
+		server.add_comment("Info", " ".join(notes))
+		log_error("E2E Plan Change Error", server=server_name)
+		frappe.db.commit()
+		raise
+	finally:
+		if halted:
+			_set_halted(halted, False)
+
+
+def request_plan_change(server, plan_name: str):
+	"""Called by the dashboard's Change Plan button."""
+	frappe.only_for("System Manager")
+	if server.doctype not in PLAN_SERIES:
+		frappe.throw(_("Change the plan of this server in the E2E console"))
+	plan_change(server, plan_name, get_client())  # show problems in the dialog, before queueing
+	job = frappe.enqueue(
+		"press.press.doctype.server.e2e.change_node_plan",
+		queue="long",
+		timeout=3600,
+		job_id=f"e2e_plan||{server.name}",
+		deduplicate=True,
+		server_type=server.doctype,
+		server_name=server.name,
+		plan_name=plan_name,
+	)
+	if not job:
+		frappe.throw(_("A plan change of this server is already running"))
+
+
 def create_settings_fields():
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
@@ -288,7 +653,7 @@ def create_settings_fields():
 					"fieldtype": "Password",
 					"label": "E2E API Token",
 					"insert_after": "e2e_api_key",
-					"description": "Needs write access to resize volumes",
+					"description": "Needs write access to resize volumes and plans",
 				},
 			]
 		},
