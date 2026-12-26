@@ -31,7 +31,6 @@ const deployBuilds = createListResource({
 	fields: ['name', 'status', 'creation', 'build_duration', 'owner'],
 	filters: {
 		group: props.name,
-		creation: ['<=', '2026-04-21 23:49:24'],
 		// the tab itself opens for support, so the list must too
 		skip_team_filter_for_system_user_and_support_agent: true,
 	},
@@ -69,7 +68,8 @@ const statusOptions = [
 ]
 
 const route = useRoute()
-const mode = ref(route.query.pipeline === 'false' ? 'older' : 'newer')
+// use_new_deploy_flow is off here, so deploys are builds, not release pipelines
+const mode = ref(route.query.pipeline === 'true' ? 'newer' : 'older')
 
 watch(
 	mode,
@@ -123,7 +123,7 @@ function handleDeploy() {
 			</template>
 		</Button>
 
-		<div class="font-medium" v-if='mode == "older"'>Older Deploys</div>
+		<div class="font-medium" v-if='mode == "older"'>Builds</div>
 
 		<Select
 			:options="statusOptions"
