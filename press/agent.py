@@ -55,6 +55,14 @@ def check_log_name(log: str) -> str:
 	return log
 
 
+def drop_address_keys(config: dict) -> dict:
+	"""Remove the old site's addresses from an uploaded site config.
+
+	Press sets these itself. Copying them lets the restored site take over the original's domain.
+	"""
+	return {key: value for key, value in config.items() if key not in ("domains", "host_name")}
+
+
 class Agent:
 	if TYPE_CHECKING:
 		from typing import Optional
@@ -208,7 +216,9 @@ class Agent:
 			private_link = frappe.get_doc("Remote File", site.remote_private_file).download_link
 		if site.remote_config_file:
 			config_content = frappe.get_doc("Remote File", site.remote_config_file).get_content()
-			sanitized_config_content = sanitize_config(config_content) if config_content else None
+			sanitized_config_content = (
+				drop_address_keys(sanitize_config(config_content)) if config_content else None
+			)
 			sanitized_config_content.update({"maintenance_mode": 0}) if sanitized_config_content else None
 
 		data = {
@@ -314,7 +324,7 @@ class Agent:
 				site_config = frappe.get_doc("Remote File", site.remote_config_file)
 				new_config = site_config.get_content()
 				new_config["maintenance_mode"] = 0  # Don't allow deactivated sites to be created
-				sanitized_config = sanitize_config(new_config)
+				sanitized_config = drop_address_keys(sanitize_config(new_config))
 				existing_config = json.loads(site.config) if site.config else {}
 				existing_config.update(sanitized_config)
 				site._update_configuration(existing_config)
