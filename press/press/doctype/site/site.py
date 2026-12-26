@@ -955,6 +955,8 @@ class Site(Document, TagHelpers):
 		return None
 
 	def rename_upstream(self, new_name: str):
+		if self.is_on_standalone:
+			return
 		proxy_server = frappe.db.get_value("Server", self.server, "proxy_server")
 		agent = Agent(proxy_server, server_type="Proxy Server")
 		site_domains = frappe.get_all(
@@ -1019,7 +1021,7 @@ class Site(Document, TagHelpers):
 		try:
 			# remove old dns record from route53 after rename
 			proxy_server = frappe.get_value("Server", self.server, "proxy_server")
-			self.remove_dns_record(proxy_server)
+			self.remove_dns_record(self.server if self.is_on_standalone else proxy_server)
 		except Exception:
 			log_error("Failed to remove old site from Route53 DNS records.")
 
@@ -2455,12 +2457,13 @@ class Site(Document, TagHelpers):
 
 		server = frappe.get_all("Server", filters={"name": self.server}, fields=["proxy_server"], limit=1)[0]
 
-		agent = Agent(server.proxy_server, server_type="Proxy Server")
-		agent.remove_upstream_file(
-			server=self.server,
-			site=self.name,
-			site_name=site_name,
-		)
+		if not self.is_on_standalone:  # standalone has no proxy upstream to remove
+			agent = Agent(server.proxy_server, server_type="Proxy Server")
+			agent.remove_upstream_file(
+				server=self.server,
+				site=self.name,
+				site_name=site_name,
+			)
 
 		self.db_set("host_name", None)
 		self.disable_subscription()
@@ -3554,6 +3557,8 @@ class Site(Document, TagHelpers):
 		agent.reset_site_usage(self)
 
 	def update_site_status_on_proxy(self, status, skip_reload=False):
+		if self.is_on_standalone:
+			return
 		proxy_server = frappe.db.get_value("Server", self.server, "proxy_server")
 		agent = Agent(proxy_server, server_type="Proxy Server")
 		agent.update_site_status(self.server, self.name, status, skip_reload=skip_reload)
@@ -5326,9 +5331,16 @@ def site_cleanup_after_archive(site):
 def delete_site_subdomain(site_name):
 	site: Site = frappe.get_doc("Site", site_name)
 	if site.is_on_standalone:
-		proxy_server = site.server
-	else:
-		proxy_server = frappe.get_value("Server", site.server, "proxy_server")
+		# The Site Domain rows are already deleted here, so remove_dns_record would find nothing
+		if frappe.db.exists("Root Domain", site.domain):
+			_change_dns_record(
+				method="DELETE",
+				domain=frappe.get_doc("Root Domain", site.domain),
+				proxy_server=site.server,
+				record_name=site.name,
+			)
+		return
+	proxy_server = frappe.get_value("Server", site.server, "proxy_server")
 	site.remove_dns_record(proxy_server)
 
 
@@ -5650,11 +5662,14 @@ def process_archive_site_job_update(job: "AgentJob"):
 	}[job.job_type]
 
 	try:
-		other_job = frappe.get_last_doc(
-			"Agent Job",
-			filters={"job_type": other_job_type, "site": job.site},
-			for_update=True,
-		)
+		if frappe.db.get_value("Server", job.server, "is_standalone"):
+			other_job = job  # no upstream job to wait for
+		else:
+			other_job = frappe.get_last_doc(
+				"Agent Job",
+				filters={"job_type": other_job_type, "site": job.site},
+				for_update=True,
+			)
 
 	except frappe.DoesNotExistError:
 		# Site is already renamed, the other job beat us to it
@@ -5872,11 +5887,14 @@ def process_rename_site_job_update(job):  # noqa: C901
 			frappe.db.set_value("Site", job.site, "additional_system_user_created", True)
 
 	try:
-		other_job = frappe.get_last_doc(
-			"Agent Job",
-			filters={"job_type": other_job_type, "site": job.site},
-			for_update=True,
-		)
+		if frappe.db.get_value("Server", job.server, "is_standalone"):
+			other_job = job  # no upstream job to wait for
+		else:
+			other_job = frappe.get_last_doc(
+				"Agent Job",
+				filters={"job_type": other_job_type, "site": job.site},
+				for_update=True,
+			)
 	except frappe.DoesNotExistError:
 		# Site is already renamed, he other job beat us to it
 		# Our work is done
