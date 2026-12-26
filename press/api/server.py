@@ -57,6 +57,14 @@ def poly_get_doc(doctypes, name):
 	return frappe.get_doc(doctypes[-1], name)
 
 
+BENCH_VOLUME_MOUNT_POINT = "/home/frappe/benches"
+
+
+def get_bench_volume_query(name: str) -> str:
+	"""Selector for an app server's separate benches volume. Matches nothing on other servers."""
+	return f'instance="{name}", job="node", mountpoint="{BENCH_VOLUME_MOUNT_POINT}"'
+
+
 def get_mount_point(server: str, server_type=None) -> str:
 	"""Guess mount point from server"""
 	if server_type is None:
@@ -400,6 +408,19 @@ def usage(name):
 			result[usage_type] = flt(value, 2)
 
 	result["vcpu"] = get_cpu_and_memory_usage(name)["vcpu"]
+
+	# Benches on their own volume: the dashboard's "Disk" view shows that volume,
+	# and its "Docker" view shows the root disk, where Docker keeps its images.
+	volume = get_bench_volume_query(name)
+	volume_used = prometheus_instant_value(
+		f"(node_filesystem_size_bytes{{{volume}}} - node_filesystem_avail_bytes{{{volume}}}) / 1024^3"
+	)
+	if volume_used is not None:
+		root = f'instance="{name}", job="node", mountpoint="/"'
+		root_size = prometheus_instant_value(f"node_filesystem_size_bytes{{{root}}} / 1024^3")
+		result["docker_disk"] = result.get("disk", 0)
+		result["docker_disk_size"] = flt(root_size, 2)
+		result["disk"] = flt(volume_used, 2)
 	return result
 
 
@@ -426,6 +447,12 @@ def total_resource(name):
 		response = prometheus_query(query[0], query[1], "Asia/Kolkata", 120, 120)["datasets"]
 		if response:
 			result[usage_type] = response[0]["values"][-1]
+
+	volume_size = prometheus_instant_value(
+		f"node_filesystem_size_bytes{{{get_bench_volume_query(name)}}} / 1024^3"
+	)
+	if volume_size is not None:
+		result["disk"] = volume_size
 	return result
 
 
@@ -487,6 +514,7 @@ def server_metrics(name, query, timezone, start, end, server_type=None):
 	# If the server type is of unified server, then just show server's metrics as application server
 	server_type = "Application Server" if server_type == "Unified Server" else server_type
 	mount_point = get_mount_point(name, server_type)
+	space_mount_points = f"{mount_point}|{BENCH_VOLUME_MOUNT_POINT}"
 	start = datetime.fromisoformat(start.replace("Z", "+00:00"))
 	end = datetime.fromisoformat(end.replace("Z", "+00:00"))
 	timegrain = prometheus_timegrain(start, end)
@@ -509,7 +537,7 @@ def server_metrics(name, query, timezone, start, end, server_type=None):
 			lambda x: f"{x['device']} {x['op']}",
 		),
 		"space": (
-			f"""100 - ((node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}} * 100) / node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{mount_point}"}})""",
+			f"""100 - ((node_filesystem_avail_bytes{{instance="{name}", job="node", mountpoint=~"{space_mount_points}"}} * 100) / node_filesystem_size_bytes{{instance="{name}", job="node", mountpoint=~"{space_mount_points}"}})""",
 			lambda x: x["mountpoint"],
 		),
 		"loadavg": (

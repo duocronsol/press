@@ -244,12 +244,16 @@ class BaseServer(Document, TagHelpers):
 
 		doc.communication_infos = self.get_communication_infos()
 
+		# Self-hosted servers have no disk_size, so measure against the plan's disk.
+		# Else any usage at all reads as "Low Storage".
+		capacity = doc.disk_size or (doc.current_plan or {}).get("disk") or 0
+
 		try:
 			doc.recommended_storage_increment = (
 				self.size_to_increase_by_for_20_percent_available(
 					mountpoint=self.guess_data_disk_mountpoint()
 				)
-				if (doc.usage.get("disk", 0) >= warn_at_storage_percentage * doc.disk_size)
+				if capacity and (doc.usage.get("disk", 0) >= warn_at_storage_percentage * capacity)
 				else 0
 			)
 		except TypeError:
