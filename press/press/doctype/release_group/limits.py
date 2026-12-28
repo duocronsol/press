@@ -66,6 +66,15 @@ def bench_config(group: str) -> dict:
 	}
 
 
+def common_site_config(group: str) -> dict:
+	"""Keys forced on benches that hold customer sites."""
+	public, team = frappe.db.get_value("Release Group", group, ["public", "team"])
+	if not public and is_operator_team(team):
+		return {}
+	# Frappe then stops a query after 1.5 x the request or background job timeout
+	return {"enable_db_statement_timeout": 1}
+
+
 # Server capacity
 
 
@@ -199,3 +208,14 @@ def create_fields():
 		# Press Settings JSON repeats one fieldname, which fails Frappe's field validation
 		ignore_validate=True,
 	)
+	create_custom_fields(
+		{
+			"Site Plan": [
+				field("database_connections", "Database Connections", "Int", "database_access", "0 = 10"),
+			],
+		},
+		ignore_validate=True,
+	)
+	# a customer's site config must not switch the query time limit off
+	if not frappe.db.exists("Site Config Key Blacklist", "enable_db_statement_timeout"):
+		frappe.get_doc({"doctype": "Site Config Key Blacklist", "key": "enable_db_statement_timeout"}).insert()

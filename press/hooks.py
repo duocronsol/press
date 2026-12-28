@@ -285,6 +285,7 @@ scheduler_events = {
 		"press.press.doctype.database_server.database_server.upload_audit_logs_to_s3",
 	],
 	"hourly_long": [
+		"press.press.doctype.database_server.database_limits.apply_all",
 		"press.press.doctype.scheduled_deploy_settings.scheduled_deploy_settings.deploy_scheduled_release_groups",
 		"press.press.doctype.site_adoption_snapshot.site_adoption_snapshot.record_hourly_snapshot",
 		"press.press.doctype.release_group.release_group.prune_servers_without_sites",

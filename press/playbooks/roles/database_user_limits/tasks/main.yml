@@ -1,0 +1,25 @@
+---
+- name: Find Site Database Users
+  mysql_query:
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket | default('/var/run/mysqld/mysqld.sock') }}"
+    query: SELECT User, Host, max_user_connections AS current_limit FROM mysql.user WHERE User = %s
+    positional_args:
+      - "{{ item.database }}"
+  loop: "{{ site_limits | from_json }}"
+  register: site_users
+
+- name: Set Connection Limit
+  mysql_query:
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket | default('/var/run/mysqld/mysqld.sock') }}"
+    query: "ALTER USER %s@%s WITH MAX_USER_CONNECTIONS {{ limit_of[item.User] | int }}"
+    positional_args:
+      - "{{ item.User }}"
+      - "{{ item.Host }}"
+  loop: "{{ site_users.results | map(attribute='query_result') | map('first') | flatten }}"
+  when: item.current_limit | int != limit_of[item.User] | int
+  vars:
+    limit_of: "{{ site_limits | from_json | items2dict(key_name='database', value_name='connections') }}"

@@ -1139,6 +1139,7 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			process_restore_tables_job_update,
 			process_uninstall_app_site_job_update,
 		)
+		from press.press.doctype.database_server import database_limits
 		from press.press.doctype.site_backup.site_backup import process_backup_site_job_update
 		from press.press.doctype.site_backup.site_backup import (
 			process_deactivate_site_job_update as process_site_backup_deactivate_site_job_update,
@@ -1153,6 +1154,8 @@ def process_job_updates(job_name: str, response_data: dict | None = None):  # no
 			process_update_site_job_update,
 			process_update_site_recover_job_update,
 		)
+
+		database_limits.on_job_update(job)
 
 		site_migration = get_ongoing_migration(job.site)
 		if site_migration:

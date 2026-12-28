@@ -247,6 +247,7 @@ class Bench(Document):
 		)
 		if release_group_common_site_config:
 			config.update(json.loads(release_group_common_site_config))
+		config.update(limits.common_site_config(self.group))
 
 		self.config = json.dumps(config, indent=4)
 

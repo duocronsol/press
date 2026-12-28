@@ -56,6 +56,7 @@ from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import 
 	MarketplaceAppPlan,
 )
 from press.press.doctype.communication_info.communication_info import get_communication_info
+from press.press.doctype.database_server import database_limits
 from press.press.doctype.root_domain.root_domain import get_matching_domain
 from press.press.doctype.server.server import (
 	Server,
@@ -3391,6 +3392,7 @@ class Site(Document, TagHelpers):
 		else:
 			# trigger agent job only once
 			self.update_site_config(plan_config)
+		database_limits.enqueue_for_site(self.name)
 
 		if self.trial_end_date:
 			self.reload()
