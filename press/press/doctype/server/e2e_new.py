@@ -402,6 +402,9 @@ def _run_setup(server):
 	server.reload()
 	if server.status != "Active":
 		raise e2e.E2EError(f"Press's Setup Server failed on {server.name}: see its plays in the desk")
+	# Normally set by Press's own provisioning job. Without it the dashboard shows "Installing" forever.
+	if server.meta.has_field("is_provisioning_press_job_completed"):
+		server.db_set("is_provisioning_press_job_completed", 1)
 
 
 def _patch_agent(server) -> str | None:

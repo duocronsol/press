@@ -1,4 +1,3 @@
-# syntax = docker/dockerfile:experimental
 FROM ubuntu:22.04
 
 ENV FRAPPE_DOCKER_BUILD True
