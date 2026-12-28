@@ -16,6 +16,7 @@ from press.api.github import GithubFetchError, get_access_token, get_auth_header
 from press.api.github import get_app_info as get_repo_app_info
 from press.overrides import get_permission_query_conditions_for_doctype
 from press.press.doctype.app.app import parse_frappe_version
+from press.press.doctype.release_group import limits
 from press.utils import get_current_team, log_error
 from press.utils.user import is_desk_user
 
@@ -111,6 +112,7 @@ class AppSource(Document):
 	def validate(self):
 		self.validate_source_signature()
 		self.validate_duplicate_versions()
+		limits.protect(self, "approved_for_customers")
 
 	def add_version(self, version):
 		self.append("versions", {"version": version})

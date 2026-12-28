@@ -85,6 +85,13 @@
 				<span>{{ role.title }} ({{ options.hostnames[role.doctype] }})</span>
 				<span>{{ price(planOf(role.key)) }}</span>
 			</div>
+			<div v-if="options.proxy.needed" class="flex justify-between">
+				<span>
+					Proxy server ({{ options.hostnames['Proxy Server'] }},
+					{{ options.proxy.plan }}), created once
+				</span>
+				<span>{{ price(proxyPlan) }}</span>
+			</div>
 			<div class="mt-2 flex justify-between border-t pt-2 font-semibold">
 				<span>Total per month</span>
 				<span>{{ total }}</span>
@@ -142,10 +149,16 @@ export default {
 				...new Set(Object.values(this.options.series).map((s) => s.category)),
 			]
 		},
+		proxyPlan() {
+			return (this.options.plans[this.region] || []).find(
+				(p) => p.name === this.options.proxy.plan,
+			)
+		},
 		total() {
 			const plans = [this.planOf('app'), this.planOf('db')]
+			if (this.options.proxy.needed) plans.push(this.proxyPlan)
 			if (plans.some((plan) => !plan)) return '-'
-			return this.money(plans[0].price_inr + plans[1].price_inr)
+			return this.money(plans.reduce((sum, plan) => sum + plan.price_inr, 0))
 		},
 		blocked() {
 			if (!this.options.configured) {
@@ -245,13 +258,16 @@ export default {
 		confirmCreate() {
 			const app = this.planOf('app')
 			const db = this.planOf('db')
-			const names = this.roles
-				.map((r) => `${this.options.hostnames[r.doctype]}.${this.options.domain}`)
-				.join(' and ')
+			const hostnames = Object.values(this.options.hostnames)
+			const names = hostnames
+				.map((name) => `${name}.${this.options.domain}`)
+				.join(', ')
+			const sizes = [app.name, db.name]
+			if (this.options.proxy.needed) sizes.push(this.options.proxy.plan)
 			confirmDialog({
-				title: 'Create two servers on E2E',
+				title: 'Create servers on E2E',
 				message: `
-					This creates <b>2 paid servers</b> on E2E (${app.name} and ${db.name},
+					This creates <b>${hostnames.length} paid servers</b> on E2E (${sizes.join(', ')},
 					<b>${this.total} a month</b>), adds the DNS records ${names}, and installs
 					Press on them. It takes a while; progress is shown on this page.<br><br>
 					Press never deletes a server. To stop paying for one, delete it in the

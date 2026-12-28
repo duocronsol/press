@@ -1,7 +1,7 @@
-"""Create an app and database server pair on E2E Networks from the New Server page. Local Duocron change.
+"""Create a database and app server, and a proxy when there is none, on E2E Networks. Local Duocron change.
 
-Press has no E2E provider, so this creates the two nodes with E2E's API and then runs Press's own
-setup for "Generic" servers, in the order used for the first pair.
+Press has no E2E provider, so this creates the nodes with E2E's API and then runs Press's own
+setup for "Generic" servers: database, proxy, then an app server behind that proxy.
 
 It never deletes a node, and never sends a create request twice. If a step fails, the nodes stay
 (and are billed) until they are deleted in the E2E console.
@@ -35,10 +35,12 @@ SERIES = {
 }
 NO_DISK_SERIES = ("E1",)  # these come without a disk, which is priced separately
 ROLES = (("Database Server", "m", "Database"), ("Server", "f", "Application"))
+PROXY_ROLE = ("Proxy Server", "n", "Proxy")
+PROXY_PLAN = "C3.8GB"  # one proxy serves every app server of the cluster
 SSH_PUBLIC_KEY = "/home/frappe/.ssh/id_ed25519.pub"
 AGENT_PATCH = "/home/frappe/press-agent-limits.patch"
 JOB_METHOD = "press.press.doctype.server.e2e_new.create_server_pair"
-JOB_TIMEOUT = 5400
+JOB_TIMEOUT = 7200
 CATALOGUE_SECONDS = 600
 
 
@@ -76,12 +78,25 @@ def _catalogue() -> dict:
 		return stored
 
 
+def active_proxy() -> str | None:
+	"""The proxy new app servers go behind, if there is one already."""
+	cluster = frappe.db.get_value("Cluster", {"cloud_provider": "Generic"})
+	return frappe.db.get_value("Proxy Server", {"cluster": cluster, "status": "Active", "is_primary": 1})
+
+
+def _roles() -> list[tuple[str, str, str]]:
+	"""What to create, in the order it is set up."""
+	database, application = ROLES
+	return [database, application] if active_proxy() else [database, PROXY_ROLE, application]
+
+
 def next_hostnames() -> dict[str, str]:
-	"""The first free number for both an app server (f) and a database server (m)."""
+	"""The first number that is free for every server to be created (m, n, f)."""
+	roles = _roles()
 	number = 2
-	while any(frappe.db.exists(doctype, {"hostname": f"{letter}{number}"}) for doctype, letter, _r in ROLES):
+	while any(frappe.db.exists(doctype, {"hostname": f"{letter}{number}"}) for doctype, letter, _r in roles):
 		number += 1
-	return {doctype: f"{letter}{number}" for doctype, letter, _r in ROLES}
+	return {doctype: f"{letter}{number}" for doctype, letter, _r in roles}
 
 
 def _enabled() -> bool:
@@ -124,6 +139,7 @@ def new_server_options() -> dict:
 			for series, (category, title) in SERIES.items()
 		},
 		"hostnames": next_hostnames(),
+		"proxy": {"needed": not active_proxy(), "plan": PROXY_PLAN},
 		"domain": frappe.db.get_single_value("Press Settings", "domain"),
 		"last_run": _get_json("e2e_new_server_state"),
 	}
@@ -158,7 +174,10 @@ def check_plans(app_plan: str, db_plan: str, client: e2e.E2EClient) -> dict[str,
 	"""The live E2E plans for both servers, or why they cannot be created."""
 	plans = e2e.list_plans(client)
 	chosen = {}
-	for doctype, name in (("Server", app_plan), ("Database Server", db_plan)):
+	wanted = [("Server", app_plan), ("Database Server", db_plan)]
+	if not active_proxy():
+		wanted.append(("Proxy Server", PROXY_PLAN))
+	for doctype, name in wanted:
 		plan = plans.get(name)
 		if not plan or plan["series"] not in SERIES:
 			raise e2e.E2EError(f"E2E does not list the plan {name} in {CREATE_REGION}")
@@ -271,9 +290,17 @@ def _is_ip(value) -> bool:
 	return bool(re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", str(value or "")))
 
 
-def _insert_server(node: dict, plan: dict, title: str, team: str, database_server: str | None = None):
+def _insert_server(
+	node: dict,
+	plan: dict,
+	title: str,
+	team: str,
+	database_server: str | None = None,
+	proxy_server: str | None = None,
+):
 	"""The Press record. Saving it also creates the server's DNS record."""
-	plan_name = e2e.save_plan(node["doctype"], plan)
+	# Press has no plans or subscriptions for proxy servers
+	plan_name = None if node["doctype"] == "Proxy Server" else e2e.save_plan(node["doctype"], plan)
 	fields = {
 		"doctype": node["doctype"],
 		"hostname": node["hostname"],
@@ -285,14 +312,25 @@ def _insert_server(node: dict, plan: dict, title: str, team: str, database_serve
 		"private_ip": node["private_ip"],
 		"ssh_user": "root",
 		"ssh_port": 22,
-		"plan": plan_name,
-		"ram": round(plan["memory_gb"] * 1024),
 	}
+	if node["doctype"] == "Proxy Server":
+		domain = frappe.db.get_single_value("Press Settings", "domain")
+		fields.update({"domain": domain, "domains": [{"domain": domain}], "is_primary": 1})
+	else:
+		fields.update({"plan": plan_name, "ram": round(plan["memory_gb"] * 1024)})
 	if node["doctype"] == "Server":
-		fields.update({"database_server": database_server, "is_standalone": 1, "use_for_build": 0, "is_self_hosted": 0})
+		fields.update(
+			{
+				"database_server": database_server,
+				"proxy_server": proxy_server,
+				"is_standalone": 0,
+				"use_for_build": 0,
+				"is_self_hosted": 0,
+			}
+		)
 	server = frappe.get_doc(fields).insert()
 	frappe.db.commit()  # the DNS record exists now, so the Press record has to stay
-	if not server.subscription:  # Press usually makes it while saving
+	if plan_name and not server.subscription:  # Press usually makes it while saving
 		server.create_subscription(plan_name)
 	return server
 
@@ -332,7 +370,8 @@ def prepare_script(server, registry: str, management_ip: str) -> str:
 			f" || echo {shlex.quote(management_ip)} {shlex.quote(registry)} >> /etc/hosts",
 		]
 	else:
-		lines.append("sed -i 's/^vm.swappiness *=.*/vm.swappiness = 1/' /etc/sysctl.conf")
+		swappiness = 10 if server.doctype == "Proxy Server" else 1
+		lines.append(f"sed -i 's/^vm.swappiness *=.*/vm.swappiness = {swappiness}/' /etc/sysctl.conf")
 	lines += [
 		"sysctl --system >/dev/null 2>&1 || true",
 		# Ubuntu upgrades itself on first boot and holds the apt lock
@@ -390,12 +429,14 @@ def _database_is_reachable(app, db) -> bool:
 
 
 def create_server_pair(title: str, app_plan: str, db_plan: str, team: str, client: e2e.E2EClient | None = None):
-	"""Background job: two E2E nodes, their Press records, and Press's setup on both."""
+	"""Background job: the E2E nodes, their Press records, and Press's setup on each."""
 	state = {"status": "running", "title": title, "started": str(now_datetime()), "nodes": []}
 	servers = []
 	try:
 		client = client or e2e.get_client()
 		plans = check_plans(app_plan, db_plan, client)
+		proxy_name = active_proxy()
+		roles = _roles()
 		hostnames = next_hostnames()
 		slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 		ssh_key = Path(SSH_PUBLIC_KEY).read_text().strip()
@@ -405,22 +446,25 @@ def create_server_pair(title: str, app_plan: str, db_plan: str, team: str, clien
 
 		nodes = [
 			{"doctype": doctype, "hostname": hostnames[doctype], "name": f"{hostnames[doctype]}-{slug}", "role": role}
-			for doctype, _letter, role in ROLES
+			for doctype, _letter, role in roles
 		]
 		for node in nodes:
 			_create_node(client, state, node, plans[node["doctype"]], ssh_key, groups[0]["id"])
-		_step(state, "Waiting for E2E to start both servers")
+		_step(state, "Waiting for E2E to start the servers")
 		for node in nodes:
 			_wait_for_node(client, node)
 
 		_step(state, "Creating the Press records and DNS records")
-		for node in nodes:  # database server first: the app server links to it
-			database_server = servers[0].name if servers else None
+		for node in nodes:  # the app server comes last: it links to the other two
+			links = {}
+			if node["doctype"] == "Server":
+				links = {"database_server": servers[0].name, "proxy_server": proxy_name or servers[1].name}
 			servers.append(
-				_insert_server(node, plans[node["doctype"]], f"{title} - {node['role']}", team, database_server)
+				_insert_server(node, plans[node["doctype"]], f"{title} - {node['role']}", team, **links)
 			)
 			frappe.db.commit()
-		db, app = servers
+		db, app = servers[0], servers[-1]
+		proxy = servers[1] if len(servers) == 3 else None
 
 		for server in servers:
 			_step(state, f"Preparing {server.name}")
@@ -429,13 +473,14 @@ def create_server_pair(title: str, app_plan: str, db_plan: str, team: str, clien
 		_run_setup(db)
 		_step(state, f"Upgrading MariaDB on {db.name}")
 		db._upgrade_mariadb(throw_on_failure=True)
+		if proxy:
+			_step(state, f"Setting up {proxy.name} (proxy server)")
+			_run_setup(proxy)
+			proxy.setup_wildcard_hosts()
 		_step(state, f"Setting up {app.name} (application server)")
 		_run_setup(app)
-		_step(state, f"Setting up {app.name} as a standalone server")
-		app._setup_standalone()
-		app.reload()
-		if not app.is_standalone_setup:
-			raise e2e.E2EError(f"Standalone setup failed on {app.name}: see its plays in the desk")
+		_step(state, f"Adding {app.name} to the proxy")
+		app.add_upstream_to_proxy()
 
 		notes = [note for note in [_patch_agent(app)] if note]
 		if not _database_is_reachable(app, db):
@@ -443,9 +488,17 @@ def create_server_pair(title: str, app_plan: str, db_plan: str, team: str, clien
 				f"In the E2E console, allow TCP 3306 from {app.private_ip} on {db.name}: "
 				"sites cannot be created before that."
 			)
+		if proxy:
+			notes.append(
+				f"Add the DNS record *.{proxy.domain} as a CNAME to {proxy.name}: without it, Press's cleanup"
+				" job leaves sites with no DNS."
+			)
+		notes.append(
+			f"Restrict the registry in nginx on the management server to 127.0.0.1, itself and {app.private_ip}."
+		)
 		notes.append(
 			"Still to do by hand: accidental protection in the E2E console, swap, MariaDB and bench "
-			"tuning, and adding both servers to monitoring."
+			"tuning, Use For Build and the Build Server setting, and adding the servers to monitoring."
 		)
 		state.update({"status": "done", "step": "Done", "notes": notes, "finished": str(now_datetime())})
 		app.add_comment("Info", f"Created on E2E with {db.name}. " + " ".join(notes))
@@ -466,6 +519,6 @@ def create_server_pair(title: str, app_plan: str, db_plan: str, team: str, clien
 				frappe.db.set_value(server.doctype, server.name, "status", "Broken")
 			server.add_comment("Info", f"E2E server creation failed: {error}")
 		_set_json("e2e_new_server_state", state)
-		log_error("E2E New Server Error", title=title)
+		log_error("E2E New Server Error", server_title=title)
 		frappe.db.commit()
 		raise

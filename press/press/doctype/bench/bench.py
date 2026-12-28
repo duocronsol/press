@@ -28,6 +28,7 @@ from press.press.doctype.bench_shell_log.bench_shell_log import (
 	ExecuteResult,
 	create_bench_shell_log,
 )
+from press.press.doctype.release_group import limits
 from press.press.doctype.site.site import Site
 from press.runner import Ansible
 from press.utils import (
@@ -253,6 +254,8 @@ class Bench(Document):
 		release_group_bench_config = frappe.db.get_value("Release Group", self.group, "bench_config")
 		if release_group_bench_config:
 			bench_config.update(json.loads(release_group_bench_config))
+		# caps come last: neither the group's config nor auto scaling may lift them
+		bench_config.update(limits.bench_config(self.group))
 
 		self.bench_config = json.dumps(bench_config, indent=4)
 
@@ -297,6 +300,7 @@ class Bench(Document):
 		self.set_apps(candidate)
 
 		if self.is_new():
+			limits.check_server_ram(self.group, [self.server])
 			self.port_offset = self.get_unused_port_offset()
 
 		config = {

@@ -40,6 +40,7 @@ from press.press.doctype.github_installation.github_installation import (
 from press.press.doctype.marketplace_app.marketplace_app import (
 	validate_frappe_version_for_branch,
 )
+from press.press.doctype.release_group import limits
 from press.press.doctype.resource_tag.tag_helpers import TagHelpers
 from press.press.doctype.server.server import Server
 from press.press.doctype.site_config.site_config import (
@@ -283,6 +284,9 @@ class ReleaseGroup(Document, TagHelpers):
 		self.validate_feature_flags()
 		self.validate_dependencies()
 		self.validate_environment_variables()
+		limits.protect(self, "cap_memory_mb", "cap_vcpu")
+		limits.check_private_bench_count(self)
+		limits.check_group_apps(self)
 		if not self.redis_password:
 			self.set_redis_password()
 
@@ -1939,6 +1943,7 @@ class ReleaseGroup(Document, TagHelpers):
 		return None
 
 	def deploy_on_server(self, server: str, force_new_build=False) -> str | None:
+		limits.check_server_ram(self.name, [server])
 		server_platform = frappe.get_value("Server", server, "platform")
 		last_successful_deploy_candidate_build = self.get_last_successful_candidate_build(
 			platform=server_platform

@@ -33,6 +33,7 @@ from press.press.doctype.deploy_candidate.utils import (
 	PackageManagerFiles,
 	is_suspended,
 )
+from press.press.doctype.release_group import limits
 from press.press.doctype.release_group.release_group import DEFAULT_DEPENDENCIES
 from press.utils import log_error
 
@@ -106,6 +107,9 @@ class DeployCandidate(Document):
 		"group",
 		"retry_count",
 	)
+
+	def before_insert(self):
+		limits.check_candidate(self)
 
 	@staticmethod
 	def get_list_query(query):

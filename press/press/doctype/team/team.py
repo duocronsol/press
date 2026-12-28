@@ -25,6 +25,7 @@ from press.guards.team_guard import only_admin
 from press.partner.doctype.partner_onboarding.partner_onboarding import has_partner_onboarding
 from press.press.doctype.account_request.account_request import AccountRequest
 from press.press.doctype.communication_info.communication_info import get_communication_info
+from press.press.doctype.release_group import limits
 from press.utils import get_valid_teams_for_user, has_role, log_error
 from press.utils import is_admin_user as check_is_admin_user
 from press.utils import is_team_owner as check_is_team_owner
@@ -340,6 +341,7 @@ class Team(Document):
 
 	def validate(self):
 		self.validate_duplicate_members()
+		limits.protect(self, "max_private_benches")
 		self.set_team_currency()
 		self.set_default_user()
 		self.set_billing_name()
