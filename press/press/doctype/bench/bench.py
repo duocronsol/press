@@ -620,6 +620,9 @@ class Bench(Document):
 		proxy_server = frappe.db.get_value("Server", self.server, "proxy_server")
 		if not proxy_server:  # standalone server, bench SSH goes through a proxy
 			return
+		# Without the SSH proxy the job can only fail, as there is no ssh container to add the user to
+		if not frappe.db.get_value("Proxy Server", proxy_server, "is_ssh_proxy_setup"):
+			return
 		agent = Agent(proxy_server, server_type="Proxy Server")
 		agent.add_ssh_user(self)
 
