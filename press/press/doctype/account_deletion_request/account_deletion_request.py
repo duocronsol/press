@@ -176,7 +176,7 @@ class AccountDeletionRequest(Document):
 			return
 		frappe.sendmail(
 			recipients=self.email,
-			subject=_("Your Frappe Cloud account is deleted"),
+			subject=_("Your Duocron Cloud account is deleted"),
 			template="account_deletion_complete",
 		)
 

@@ -244,7 +244,7 @@ def send_email_with_verification_code(email, otp):
 	else:
 		frappe.sendmail(
 			recipients=email,
-			subject="Verification Code for Frappe Cloud Login",
+			subject="Verification Code for Duocron Cloud Login",
 			template="verification_code_for_login",
 			args={
 				"full_name": frappe.get_value("User", email, "full_name"),

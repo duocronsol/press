@@ -202,7 +202,7 @@ class AccountRequest(Document):
 			print()
 			return
 
-		subject = f"{otp} - OTP for Frappe Cloud Account Verification"
+		subject = f"{otp} - OTP for Duocron Cloud Account Verification"
 		args = {}
 		sender = ""
 		inline_images = []
@@ -249,7 +249,7 @@ class AccountRequest(Document):
 		else:
 			template = "verify_account"
 			if self.invited_by:
-				subject = f"You are invited by {self.invited_by} to join Frappe Cloud"
+				subject = f"You are invited by {self.invited_by} to join Duocron Cloud"
 				template = "invite_team_member"
 
 		args.update(

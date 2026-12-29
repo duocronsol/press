@@ -43,13 +43,13 @@ class TeamMemberImpersonation(Document):
 		notification = frappe.new_doc(
 			"Notification Log",
 			for_user=self.user,
-			subject=f"The Frappe Cloud team signed in to your account. Reason: {self.reason}",
+			subject=f"The Duocron Cloud team signed in to your account. Reason: {self.reason}",
 		)
 		notification.set("type", "Alert")
 		notification.insert(ignore_permissions=True)
 
 	def send_email_to_user(self):
-		subject = "The Frappe Cloud team signed in to your account"
+		subject = "The Duocron Cloud team signed in to your account"
 		frappe.sendmail(
 			recipients=self.user,
 			subject=subject,
