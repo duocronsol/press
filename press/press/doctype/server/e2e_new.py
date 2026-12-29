@@ -129,7 +129,11 @@ def new_server_options() -> dict:
 		"other_page": _other_page(),
 		"configured": e2e.is_configured(),
 		"fetched": catalogue.get("fetched"),
-		"plans": catalogue.get("regions", {}),
+		# The stored catalogue keeps E2E's own prices
+		"plans": {
+			region: [{**plan, "price_inr": e2e.customer_price(plan["price_inr"])} for plan in plans]
+			for region, plans in catalogue.get("regions", {}).items()
+		},
 		"regions": [
 			{"name": name, "title": title, "can_create": name == CREATE_REGION}
 			for name, title in REGIONS.items()

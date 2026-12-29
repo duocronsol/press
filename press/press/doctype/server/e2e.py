@@ -60,6 +60,14 @@ class E2EError(frappe.ValidationError):
 	pass
 
 
+def customer_price(e2e_price: float) -> float:
+	"""Monthly price customers see and pay: E2E's price times "E2E Price Multiplier" in Press Settings."""
+	multiplier = 0
+	if frappe.get_meta("Press Settings").has_field("e2e_price_multiplier"):
+		multiplier = flt(frappe.db.get_single_value("Press Settings", "e2e_price_multiplier"))
+	return flt(flt(e2e_price) * (multiplier or 1), 2)
+
+
 class E2EClient:
 	def __init__(self, project_id: str, api_key: str, api_token: str):
 		self.project_id = project_id
@@ -364,6 +372,7 @@ def save_plan(server_type: str, plan: dict) -> str:
 		provider.insert(set_name="Generic")
 
 	name = _plan_name(server_type, plan["name"])
+	price = customer_price(plan["price_inr"])
 	exists = frappe.db.exists("Server Plan", name)
 	doc = frappe.get_doc("Server Plan", name) if exists else frappe.new_doc("Server Plan")
 	doc.update(
@@ -376,8 +385,8 @@ def save_plan(server_type: str, plan: dict) -> str:
 			"vcpu": plan["vcpu"],
 			"memory": round(plan["memory_gb"] * 1024),
 			"disk": plan["disk_gb"],
-			"price_inr": plan["price_inr"],
-			"price_usd": flt(plan["price_inr"] / INR_PER_USD, 2),
+			"price_inr": price,
+			"price_usd": flt(price / INR_PER_USD, 2),
 			"platform": "x86_64",
 			"plan_type": plan_type,
 			"machine_unavailable": 0 if plan["available"] else 1,
@@ -655,13 +664,20 @@ def create_settings_fields():
 					"insert_after": "e2e_api_key",
 					"description": "Needs write access to resize volumes and plans, and to create servers",
 				},
+				{
+					"fieldname": "e2e_price_multiplier",
+					"fieldtype": "Float",
+					"label": "E2E Price Multiplier",
+					"insert_after": "e2e_api_token",
+					"description": "Server plan price = E2E price x this. Empty means 1. Run e2e.sync_plans after a change.",
+				},
 				# Used by the New Server page, see e2e_new.py
 				{
 					"fieldname": "e2e_catalogue",
 					"fieldtype": "Long Text",
 					"label": "E2E Catalogue",
 					"hidden": 1,
-					"insert_after": "e2e_api_token",
+					"insert_after": "e2e_price_multiplier",
 				},
 				{
 					"fieldname": "e2e_new_server_state",

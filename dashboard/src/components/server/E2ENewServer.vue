@@ -97,7 +97,7 @@
 				<span>{{ total }}</span>
 			</div>
 			<p v-if="options.fetched" class="mt-2 text-sm text-ink-gray-5">
-				Ubuntu 22.04 prices read from E2E on {{ options.fetched.slice(0, 16) }}.
+				Ubuntu 22.04. Prices per month, updated {{ options.fetched.slice(0, 16) }}.
 			</p>
 		</div>
 
@@ -268,7 +268,7 @@ export default {
 				title: 'Create servers on E2E',
 				message: `
 					This creates <b>${hostnames.length} paid servers</b> on E2E (${sizes.join(', ')},
-					<b>${this.total} a month</b>), adds the DNS records ${names}, and installs
+					listed here at <b>${this.total} a month</b>), adds the DNS records ${names}, and installs
 					Press on them. It takes a while; progress is shown on this page.<br><br>
 					Press never deletes a server. To stop paying for one, delete it in the
 					E2E console.
