@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import frappe
 import requests
 import wrapt
-from boto3 import client
 from botocore.exceptions import ClientError
 from frappe.core.utils import find
 from frappe.desk.doctype.tag.tag import add_tag
@@ -37,6 +36,7 @@ from press.press.doctype.release_group import limits
 from press.press.doctype.remote_file.remote_file import (
 	BACKUP_FILE_KEYS,
 	get_remote_key,
+	get_uploads_s3_client,
 	validate_files_belong_to_team,
 )
 from press.press.doctype.root_domain.root_domain import get_matching_domain
@@ -2497,13 +2497,10 @@ def get_upload_link(file, parts=1):
 	object_name = get_remote_key(file)
 	parts = int(parts)
 
-	s3_client = client(
-		"s3",
-		aws_access_key_id=upload_bucket_details.remote_access_key_id,
-		aws_secret_access_key=get_decrypted_password(
-			"Press Settings", "Press Settings", "remote_secret_access_key"
-		),
-		region_name=upload_bucket_details.region_name or "ap-south-1",
+	s3_client = get_uploads_s3_client(
+		upload_bucket_details.remote_access_key_id,
+		get_decrypted_password("Press Settings", "Press Settings", "remote_secret_access_key"),
+		upload_bucket_details.region_name or "ap-south-1",
 	)
 	try:
 		# The response contains the presigned URL and required fields
@@ -2536,16 +2533,15 @@ def get_upload_link(file, parts=1):
 @frappe.whitelist()
 def multipart_exit(file, id, action, parts=None):
 	bucket_name = frappe.db.get_single_value("Press Settings", "remote_uploads_bucket")
-	s3_client = client(
-		"s3",
-		aws_access_key_id=frappe.db.get_single_value("Press Settings", "remote_access_key_id"),
-		aws_secret_access_key=get_decrypted_password(
+	s3_client = get_uploads_s3_client(
+		frappe.db.get_single_value("Press Settings", "remote_access_key_id"),
+		get_decrypted_password(
 			"Press Settings",
 			"Press Settings",
 			"remote_secret_access_key",
 			raise_exception=False,
 		),
-		region_name="ap-south-1",
+		frappe.db.get_single_value("Press Settings", "region_name") or "ap-south-1",
 	)
 	if action == "abort":
 		response = s3_client.abort_multipart_upload(Bucket=bucket_name, Key=file, UploadId=id)

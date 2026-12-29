@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import frappe
 from boto3 import client, resource
+from botocore.config import Config
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cstr
@@ -189,6 +190,18 @@ def delete_remote_backup_objects(remote_files):
 	return remote_files
 
 
+def get_uploads_s3_client(access_key_id, secret_access_key, region):
+	# The global S3 address redirects requests for a new bucket to its region, which a browser upload cannot follow
+	return client(
+		"s3",
+		aws_access_key_id=access_key_id,
+		aws_secret_access_key=secret_access_key,
+		region_name=region,
+		endpoint_url=f"https://s3.{region}.amazonaws.com",
+		config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+	)
+
+
 class RemoteFile(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -288,6 +301,9 @@ class RemoteFile(Document):
 			else:
 				region = backup_bucket.region
 				endpoint_url = backup_bucket.endpoint_url or endpoint_url
+
+		elif self.bucket == frappe.db.get_single_value("Press Settings", "remote_uploads_bucket"):
+			return get_uploads_s3_client(access_key_id, secret_access_key, region)
 
 		return client(
 			"s3",
