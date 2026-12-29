@@ -21,6 +21,7 @@ from press.access.staff_roles import safe_for_readers
 from press.agent import Agent
 from press.api.client import dashboard_whitelist
 from press.exceptions import SiteAlreadyArchived, SiteBackupInProgress, SiteUnderMaintenance
+from press.press.doctype.release_group import limits
 from press.press.doctype.logical_replication_backup.logical_replication_backup import (
 	get_logical_replication_backup_restoration_steps,
 )
@@ -148,6 +149,10 @@ class SiteUpdate(Document):
 		# Assume same-group migration if destination_group isn't set
 		if not self.destination_group:
 			self.destination_group = self.group
+
+		if self.group != self.destination_group:
+			team, plan = frappe.db.get_value("Site", self.site, ["team", "plan"])
+			limits.check_plan_for_bench(team, self.destination_group, plan)
 
 		if self.group == self.destination_group:
 			differences = frappe.get_all(

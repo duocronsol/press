@@ -57,6 +57,7 @@ from press.marketplace.doctype.marketplace_app_plan.marketplace_app_plan import 
 )
 from press.press.doctype.communication_info.communication_info import get_communication_info
 from press.press.doctype.database_server import database_limits
+from press.press.doctype.release_group import limits
 from press.press.doctype.root_domain.root_domain import get_matching_domain
 from press.press.doctype.server.server import (
 	Server,
@@ -792,6 +793,8 @@ class Site(Document, TagHelpers):
 				# before_insert wrote the config from the chosen plan
 				self._update_configuration(self.get_plan_config(), save=False)
 				self.update_config_preview()
+
+			limits.check_plan_for_bench(self.team, self.group, self.subscription_plan)
 
 	def validate_backup_times(self):
 		if self.schedule_logical_backup_at_custom_time and len(self.logical_backup_times) == 0:
@@ -3515,16 +3518,20 @@ class Site(Document, TagHelpers):
 			send_suspend_mail(self.name, self.standby_for_product)
 
 		if self.site_usage_exceeded:
-			frappe.sendmail(
-				recipients=get_communication_info("Email", "Site Activity", "Site", self.name),
-				subject=f"Action Required: Site {self.host_name} suspended",
-				template="site_suspend_due_to_exceeding_disk_usage",
-				args={
-					"subject": f"Site {self.host_name} has been suspended",
-					"suspend_after_days": SUSPEND_AFTER_USAGE_EXCEEDED_DAYS,
-					**get_usage_limit_email_links(self.name, self.team),
-				},
-			)
+			try:
+				frappe.sendmail(
+					recipients=get_communication_info("Email", "Site Activity", "Site", self.name),
+					subject=f"Action Required: Site {self.host_name} suspended",
+					template="site_suspend_due_to_exceeding_disk_usage",
+					args={
+						"subject": f"Site {self.host_name} has been suspended",
+						"suspend_after_days": SUSPEND_AFTER_USAGE_EXCEEDED_DAYS,
+						**get_usage_limit_email_links(self.name, self.team),
+					},
+				)
+			except Exception:
+				# the site stays suspended even when the mail cannot be sent
+				log_error("Site Suspension Mail Not Sent", site=self.name)
 
 	def deactivate_app_subscriptions(self):
 		frappe.db.set_value(

@@ -181,6 +181,7 @@ doc_events = {
 		],
 	},
 	"Address": {"validate": "press.api.billing.validate_gst"},
+	"Balance Transaction": {"on_submit": "press.press.doctype.team.credit_limits.on_credit_change"},
 	"Custom DocPerm": {"validate": "press.access.core_permissions.refuse_rule_outside_code"},
 	"Country": {
 		"on_update": "press.api.account.clear_country_list_cache",
@@ -210,6 +211,7 @@ doc_events = {
 scheduler_events = {
 	"weekly_long": ["press.press.doctype.marketplace_app.events.auto_review_for_missing_steps"],
 	"daily": [
+		"press.press.doctype.team.credit_limits.enforce_credit",
 		"press.experimental.doctype.referral_bonus.referral_bonus.credit_referral_bonuses",
 		"press.press.doctype.log_counter.log_counter.record_counts",
 		"press.press.doctype.site_encryption_key_rotation.site_encryption_key_rotation.delete_old_checklists",

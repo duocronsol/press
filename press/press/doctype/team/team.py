@@ -1371,6 +1371,12 @@ class Team(Document):
 			why = "Please settle your outstanding invoices to create new sites"
 			return (False, why)
 
+		from press.press.doctype.team.credit_limits import is_prepaid_customer, unused_credit
+
+		if is_prepaid_customer(self) and unused_credit(self) <= 0:
+			why = "Your prepaid credit is used up. Please add credit to create new sites"
+			return (False, why)
+
 		if self.apply_limits and self.spending_limit <= self.total_subscribed_amount():
 			why = "You have exceeded your spending limit. Please contact support to increase your limits."
 			return (False, why)

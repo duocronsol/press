@@ -134,6 +134,25 @@ def check_private_bench_count(group):
 	if count >= limit:
 		frappe.throw(_("Your account can have {0} private bench(es). Please contact us for more.").format(limit))
 
+	from press.press.doctype.team.credit_limits import require_credit_for_own_bench  # it imports this module
+
+	require_credit_for_own_bench(group.team)
+
+
+# Plans for own benches
+
+
+def check_plan_for_bench(team: str, group: str | None, plan: str | None):
+	"""A customer's site on their own bench needs a plan that includes one."""
+	if is_operator_session() or is_operator_team(team) or not (group and plan):
+		return
+	if frappe.db.get_value("Release Group", group, "public"):
+		return
+	values = frappe.db.get_value("Site Plan", plan, ["private_benches", "dedicated_server_plan"], as_dict=True)
+	if values and (values.private_benches or values.dedicated_server_plan):
+		return
+	frappe.throw(_("A site on your own bench needs a plan that includes one. Please choose a bigger plan."))
+
 
 # Approved apps
 

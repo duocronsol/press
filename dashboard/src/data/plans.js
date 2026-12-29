@@ -30,7 +30,8 @@ export function getPlan(planName) {
  */
 export function planSupportsProvider(plan, provider) {
 	if (!plan.cloud_providers?.length) return true;
-	if (['Generic', 'Scaleway'].includes(provider)) provider = 'AWS EC2';
+	// "Generic" (our E2E Networks servers) has its own plans
+	if (provider === 'Scaleway') provider = 'AWS EC2';
 	return plan.cloud_providers.includes(provider);
 }
 

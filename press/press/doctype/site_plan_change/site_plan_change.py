@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from press.press.doctype.release_group import limits
 from press.press.doctype.site_plan.site_plan import validate_site_plan_is_enabled
 from press.utils.plan_change import attach_plan_details, snapshot_plans
 from press.utils.webhook import create_webhook_event
@@ -50,6 +51,11 @@ class SitePlanChange(Document):
 		return rows
 
 	def validate(self):
+		if self.to_plan:
+			site = frappe.db.get_value("Site", self.site, ["team", "group"], as_dict=True)
+			if site:
+				limits.check_plan_for_bench(site.team, site.group, self.to_plan)
+
 		if not self.from_plan and self.to_plan:
 			self.type = "Initial Plan"
 
