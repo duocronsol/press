@@ -33,6 +33,7 @@ from press.press.doctype.marketplace_app.marketplace_app import (
 	get_plans_for_app,
 	get_total_installs_by_app,
 )
+from press.press.doctype.release_group import limits
 from press.press.doctype.remote_file.remote_file import (
 	BACKUP_FILE_KEYS,
 	get_remote_key,
@@ -2113,7 +2114,7 @@ def available_apps(name):
 			source.has_plans_available = True
 			source.plans = app_plans
 
-		if source.app not in installed_apps:
+		if source.app not in installed_apps and limits.can_give_app(site.team, source.name):
 			available_sources.append(source)
 
 	return sorted(available_sources, key=lambda x: bench_sources.index(x.name))

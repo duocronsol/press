@@ -190,6 +190,21 @@ def check_candidate(candidate):
 	check_server_ram(group.name, [row.server for row in group.servers])
 
 
+def can_give_app(team: str, source: str) -> bool:
+	"""A shared bench also carries apps that are not for every customer, such as another client's own app."""
+	if is_operator_session() or is_operator_team(team):
+		return True
+	return is_approved(source) or frappe.db.get_value("App Source", source, "team") == team
+
+
+def check_site_apps(team: str, bench: str, apps: list[str]):
+	"""Apps about to be added to a site."""
+	sources = dict(frappe.get_all("Bench App", {"parent": bench}, ["app", "source"], as_list=True))
+	for app in apps:
+		if app in sources and not can_give_app(team, sources[app]):
+			frappe.throw(_("The app {0} is not approved yet. Please contact us.").format(app))
+
+
 # Fields
 
 

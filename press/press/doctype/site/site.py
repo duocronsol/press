@@ -651,6 +651,9 @@ class Site(Document, TagHelpers):
 			)
 
 	def validate_installed_apps(self):
+		# only for a new site: an app already on a site must never block a later save
+		if self.is_new():
+			limits.check_site_apps(self.team, self.bench, [app.app for app in self.apps])
 		# validate apps to be installed on site
 		bench_apps: Table[BenchApp] = frappe.get_doc("Bench", self.bench).apps
 		for app in self.apps:
@@ -1122,6 +1125,7 @@ class Site(Document, TagHelpers):
 		bench_apps = frappe.get_doc("Bench", self.bench).apps
 		if not find(bench_apps, lambda x: x.app == app):
 			frappe.throw(_("App {0} is not available on the bench of this site").format(app))
+		limits.check_site_apps(self.team, self.bench, [app])
 
 		agent = Agent(self.server)
 		job = agent.install_app_site(self, app)
